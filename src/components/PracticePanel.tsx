@@ -9,7 +9,7 @@ import { blankLabel, blankOrder, fillCorrect, guideBlank, problemPassed, problem
 import type { FillAnswer, PracticeStep, ProblemPractice } from "@/game/types";
 import { Calculator, useCalcResults } from "./Calculator";
 import { MethodCard } from "./MethodCard";
-import { Blank, FillSheet, ProblemContext, WrongBlanks, answerText, filled } from "./MockExamPanel";
+import { Blank, FillSheet, ProblemContext, SheetPreview, WrongBlanks, answerText, filled } from "./MockExamPanel";
 import { QuizCard } from "./Question";
 import { Trap, Why } from "./Why";
 import { Btn, EntryTable, Paper, Portrait, ProgressDots, QuitButton, Win, fmt } from "./ui";
@@ -201,6 +201,13 @@ export function PracticePanel({
           <summary className="cursor-pointer text-sm">問題（{problem.title}）</summary>
           <Paper className="mb-3">
             <ProblemContext problem={problem} />
+            {/* 本番では答案用紙に印刷された数字（損益勘定の売上や費用など）も使う。下書きのときも見られるようにする */}
+            <details className="mt-2">
+              <summary className="cursor-pointer text-sm font-bold">答案用紙を見る（用紙に印刷されている数字も計算に使う）</summary>
+              <div className="mt-2">
+                <SheetPreview problem={problem} />
+              </div>
+            </details>
           </Paper>
         </details>
         <QuizCard

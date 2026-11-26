@@ -3,15 +3,17 @@
 import { memoryOf, retention } from "./memory";
 import { type Entry, sameEntry } from "@/engine/journal";
 import { fmt, parseAmount } from "@/engine/format";
-import { BANK_BY_LESSON, EXAM_BANK, EXAM_WEIGHT } from "@/content/examBank";
+import { BANK_BY_LESSON, DRILL_LEVELS, EXAM_BANK, EXAM_WEIGHT, difficultyOf } from "@/content/examBank";
 import { LESSONS } from "@/content/lessons";
 import { pick } from "@/content/eventKit";
 import { EXAM_FORMATS, EXAM_PARTS, FORMAT_BY_ID } from "@/content/examFormats";
-import { type Mastery, advance, examMistake, gradeQuestions, lessonOfTemplate, logPractice, logPractices, noteMistakes, pickQuestions, masteryOf } from "./logic";
+import { type Mastery, advance, examMistake, gradeQuestions, lessonOfTemplate, logPractice, logPractices, noteMistakes, masteryOf } from "./logic";
 
 export { type Mastery, masteryOf };
 import { type Rand, shuffle } from "./random";
 import type {
+  Difficulty,
+  DrillLevel,
   DrillSession,
   ExamQuestion,
   FillAnswer,
@@ -95,22 +97,41 @@ export function drillQuestions(state: GameState, lesson: LessonId | null, rand: 
     if (out.length >= ownLimit) break;
     if (!m.resolved) add(mistakeQuestion(state, m));
   }
-  const targets = lesson ? [lesson] : weakLessons(state).slice(0, 4);
-  const pool = shuffle(
-    EXAM_BANK.filter((x) => targets.includes(x.lesson)),
-    rand,
-  );
-  if (lesson) {
-    for (const q of pool) add(q);
-    return shuffle(out, rand);
+  // 残りの枠は、難しさの設定（基礎から・本番どおり・難しめ）の配分で、1枠ずつ難易度を決めてから問題を選ぶ。
+  // 同じ難易度の中では、苦手な論点を4倍、本番でよく出る論点（EXAM_WEIGHT）を出やすくする
+  const share = DRILL_LEVELS[state.drillLevel ?? "exam"].share;
+  const weak = new Set(lesson ? [lesson] : weakLessons(state).slice(0, 4));
+  const candidates = EXAM_BANK.filter((x) => (lesson ? x.lesson === lesson : state.lessonsDone.includes(x.lesson)) && !texts.has(x.text));
+  const queues = new Map<Difficulty, ExamQuestion[]>();
+  for (const q of weightedOrder(candidates, (x) => (weak.has(x.lesson) ? 4 : 1) * (EXAM_WEIGHT[x.lesson] ?? 1), rand)) {
+    const d = difficultyOf(q);
+    queues.set(d, [...(queues.get(d) ?? []), q]);
   }
-  // おまかせは模試と同じ本番レベルの問題（基本の問題は除く）で、足りなければ本番の出題傾向の重みで選ぶ。
-  // まだ本番レベルの問題がない段階だけ、基本の問題で埋める
-  for (const q of pool) if (!q.basic) add(q);
-  for (const q of mockQuestions(state, rand, DRILL_SIZE * 2)) add(q);
-  for (const q of pickQuestions(state, DRILL_SIZE, rand, false)) add(q);
+  while (out.length < DRILL_SIZE) {
+    // 問題の残っている難易度から、配分の重みで1つ選ぶ。配分にない難易度は、ほかが尽きたときだけ
+    const left = [...queues.entries()].filter(([, qs]) => qs.length > 0);
+    if (left.length === 0) break;
+    const inShare = left.filter(([d]) => share[d] > 0);
+    const [, qs] = inShare.length > 0 ? weightedOrder(inShare, ([d]) => share[d], rand)[0] : left[0];
+    add(qs.shift());
+  }
   return shuffle(out, rand);
 }
+
+/**
+ * 重みつきで並べる（重みが大きいほど前に来やすい）。重み0のものは、ほかのあとに並べる。
+ * rand()^(1/重み) の大きい順（重みつきの非復元抽出）
+ */
+export function weightedOrder<T>(xs: T[], weightOf: (x: T) => number, rand: Rand): T[] {
+  const keyed = xs.map((x) => {
+    const w = weightOf(x);
+    return { x, key: w > 0 ? Math.pow(rand(), 1 / w) : -1 - rand() };
+  });
+  return keyed.sort((a, b) => b.key - a.key).map((k) => k.x);
+}
+
+/** ドリルの難しさを変える */
+export const setDrillLevel = (state: GameState, level: DrillLevel): GameState => ({ ...state, drillLevel: level });
 
 export function startDrill(state: GameState, lesson: LessonId | null, rand: Rand): GameState {
   if (state.phase.kind !== "training") return state;
@@ -161,8 +182,11 @@ export function mockQuestions(state: GameState, rand: Rand, n = MOCK_QUESTIONS):
     .map((id) => ({ id, key: Math.pow(rand(), 1 / (EXAM_WEIGHT[id] ?? 1)) }))
     .sort((a, b) => b.key - a.key)
     .map((x) => x.id);
-  const firsts = order.map((id) => pick(rand, byLesson.get(id)!));
-  const rest = shuffle(pool.filter((q) => !firsts.includes(q)), rand);
+  // 論点の中では、本番どおりの配分で難しい問題を選びやすくする
+  const exam = DRILL_LEVELS.exam.share;
+  const byDifficulty = (xs: ExamQuestion[]) => weightedOrder(xs, (q) => exam[difficultyOf(q)], rand);
+  const firsts = order.map((id) => byDifficulty(byLesson.get(id)!)[0]);
+  const rest = byDifficulty(pool.filter((q) => !firsts.includes(q)));
   return [...firsts, ...rest].slice(0, n);
 }
 

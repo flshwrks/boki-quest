@@ -9,7 +9,8 @@ import { EXAM_PASS } from "@/game/logic";
 import { type Memory, memoryOf, retention } from "@/game/memory";
 import { DRILL_SIZE, LESSONS_WITH_QUESTIONS, type Mastery, formatProgress, lessonsLeft, masteryOf, mockLeft, weakLessons } from "@/game/training";
 import { mmss } from "./ExamPanel";
-import type { DrillSession, GameState, LessonId } from "@/game/types";
+import type { DrillLevel, DrillSession, GameState, LessonId } from "@/game/types";
+import { DIFFICULTY_LABEL, DRILL_LEVELS, difficultyOf } from "@/content/examBank";
 import { fillNotes, journalNotes } from "@/game/notes";
 import { QuizCard } from "./Question";
 import { Btn, Portrait, ProgressDots, QuitButton, Win } from "./ui";
@@ -60,6 +61,7 @@ export function TrainingHub({
   onDrill,
   onMock,
   onDiscardMock,
+  onDrillLevel,
   onLesson,
   onPractice,
   onNotes,
@@ -71,6 +73,7 @@ export function TrainingHub({
   onMock: () => void;
   /** 一時停止して置いてある模擬試験を捨てる */
   onDiscardMock: () => void;
+  onDrillLevel: (level: DrillLevel) => void;
   onLesson: (lesson: LessonId) => void;
   onPractice: (format: string) => void;
 }) {
@@ -104,8 +107,27 @@ export function TrainingHub({
         <h3 className="mb-1 text-gold">苦手ドリル</h3>
         <p className="mb-2 text-xs text-dim">
           間違えた問題と、正答率の低い論点から{DRILL_SIZE}
-          問。模試と同じ本番レベルの問題で、本番と同じプルダウン形式。1問ずつ答え合わせする。
+          問。本番と同じプルダウン形式で、1問ずつ答え合わせする。問題には難易度（★1 基本〜★4 難）がついている。
         </p>
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-sm" role="radiogroup" aria-label="ドリルの難しさ">
+          <span className="text-xs text-dim">難しさ：</span>
+          {(Object.keys(DRILL_LEVELS) as DrillLevel[]).map((id) => {
+            const on = (state.drillLevel ?? "exam") === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => onDrillLevel(id)}
+                className={`rounded border px-2 py-0.5 ${on ? "border-gold bg-gold/20 text-gold" : "border-white/30 text-dim"}`}
+              >
+                {DRILL_LEVELS[id].label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mb-2 text-xs text-dim">{DRILL_LEVELS[state.drillLevel ?? "exam"].note}。習熟度マップから論点を選ぶドリルにも効く。</p>
         <Btn onClick={() => onDrill(null)} disabled={!state.lessonsDone.some((id) => LESSONS_WITH_QUESTIONS.has(id))}>
           おまかせドリル（{DRILL_SIZE}問）
         </Btn>
@@ -291,7 +313,14 @@ export function DrillPanel({
   return (
     <Win title={`${title}（${drill.index + 1} / ${total}）`}>
       <ProgressDots results={drill.results} current={drill.index} />
-      <p className="mb-1 text-xs text-dim">{LESSON_BY_ID[q.lesson].title}</p>
+      <p className="mb-1 text-xs text-dim">
+        {LESSON_BY_ID[q.lesson].title}
+        <span className="ml-2 text-gold" aria-label={`難易度${difficultyOf(q)}`}>
+          {"★".repeat(difficultyOf(q))}
+          <span className="text-white/20">{"★".repeat(4 - difficultyOf(q))}</span>
+        </span>
+        <span className="ml-1">{DIFFICULTY_LABEL[difficultyOf(q)]}</span>
+      </p>
       <QuizCard key={drill.index} q={q} accounts={accounts} result={result} mine={drill.answer} onCheck={onCheck}>
         <Btn onClick={onNext}>{drill.index + 1 < total ? "次の問題" : "結果を見る"}</Btn>
       </QuizCard>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAmount } from "@/engine/format";
-import { EXAM_BANK, unusedTraps } from "@/content/examBank";
+import { EXAM_BANK, difficultyOf, unusedTraps } from "@/content/examBank";
 import { CONFUSABLE, accountChoices } from "@/content/examChoices";
 import { isAccountName } from "@/engine/accounts";
 import { LESSONS } from "@/content/lessons";
@@ -30,6 +30,7 @@ import {
   suspendMock,
   discardPausedMock,
   mockLeft,
+  setDrillLevel,
 } from "./training";
 import type { FillCell, FillProblem, FillTable, GameState } from "./types";
 
@@ -158,6 +159,33 @@ describe("苦手ドリル", () => {
       expect(s.phase.drill.questions).toHaveLength(DRILL_SIZE);
       expect(s.phase.drill.questions.some((q) => q.basic)).toBe(false);
     }
+  });
+
+  it("難しさの設定：難しめは★3・★4だけ、本番どおりは★4を多めに、基礎からは基本の問題も出る", () => {
+    const drill = (level: "basic" | "exam" | "hard", seed: number) => {
+      const s = startDrill(setDrillLevel(trainingState(), level), null, seededRand(seed));
+      if (s.phase.kind !== "drill") throw new Error("ドリルが始まらない");
+      return s.phase.drill.questions.map(difficultyOf);
+    };
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+    const hard = seeds.flatMap((x) => drill("hard", x));
+    const exam = seeds.flatMap((x) => drill("exam", x));
+    const basic = seeds.flatMap((x) => drill("basic", x));
+    expect(Math.min(...hard)).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...exam)).toBeGreaterThanOrEqual(2);
+    // 本番どおり：市販の模試と同じく、3行以上の仕訳（★3・★4）が半分を超える
+    expect(exam.filter((d) => d >= 3).length / exam.length).toBeGreaterThan(0.5);
+    expect(basic).toContain(1);
+    const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    expect(avg(hard)).toBeGreaterThan(avg(exam));
+    expect(avg(exam)).toBeGreaterThan(avg(basic));
+  });
+
+  it("問題集の難易度：本番レベル（★3・★4）の問題が十分にあり、模試でも半分以上を占める", () => {
+    const count = (d: number) => EXAM_BANK.filter((q) => difficultyOf(q) === d).length;
+    expect(count(3) + count(4)).toBeGreaterThanOrEqual(60);
+    const mocks = [1, 2, 3, 4, 5].flatMap((seed) => mockQuestions(trainingState(), seededRand(seed)).map(difficultyOf));
+    expect(mocks.filter((d) => d >= 3).length / mocks.length).toBeGreaterThan(0.5);
   });
 
   it("論点を選ぶと、その論点の問題だけが出る", () => {

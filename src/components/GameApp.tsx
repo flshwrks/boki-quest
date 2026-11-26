@@ -69,6 +69,7 @@ import {
   resumeMock,
   suspendMock,
   discardPausedMock,
+  setDrillLevel,
   startPractice,
   checkPracticeStep,
   nextPracticeStep,
@@ -657,6 +658,7 @@ export default function GameApp() {
           onDrill={(lesson) => update((s) => startDrill(s, lesson, rand))}
           onMock={() => update((s) => startMock(s, rand))}
           onDiscardMock={() => update(discardPausedMock)}
+          onDrillLevel={(level) => update((s) => setDrillLevel(s, level))}
           onLesson={(lesson) => update((s) => startPrepLesson(s, lesson))}
           onPractice={(format) => update((s) => startPractice(s, format, rand))}
           onNotes={() => update(openNotes)}

@@ -430,7 +430,15 @@ export interface ExamQuestion {
   trap?: string;
   /** 本番の第1問より易しい基本の問題。模擬試験には出さない */
   basic?: boolean;
+  /** 難易度を手で決めるとき（ふつうは仕訳の行数や問題文の長さから決まる。difficultyOf） */
+  difficulty?: Difficulty;
 }
+
+/** 難易度。1 基本（本番より易しい）・2 標準・3 本番・4 難（市販の模試の第1問の難しいほう） */
+export type Difficulty = 1 | 2 | 3 | 4;
+
+/** ドリルの難しさの設定 */
+export type DrillLevel = "basic" | "exam" | "hard";
 
 /** 昇格審査。本番CBTと同じく、問題を行き来して最後にまとめて採点する */
 export interface ExamSession {
@@ -513,6 +521,8 @@ export interface GameState {
   fillMistakes: FillMistake[];
   /** 振り返りノートの自分のメモ（"lesson:論点" / "format:形式" → 文） */
   noteMemos: Record<string, string>;
+  /** ドリルの難しさ（なければ「本番どおり」） */
+  drillLevel?: DrillLevel;
   /** 慣れた決済（習熟度★3の論点の後始末）を、見習いのノエルに記帳してもらう */
   autoPost: boolean;
   /** 決算日の間だけ、決算整理を始めた時点の仕訳の件数（精算表の「修正記入」をここから数える） */

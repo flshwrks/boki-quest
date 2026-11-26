@@ -175,6 +175,17 @@ function Table({
   );
 }
 
+/** 答案用紙の表だけ（下書きのときに、用紙に印刷された数字を見る用。空欄は入力できない） */
+export function SheetPreview({ problem }: { problem: FillProblem }) {
+  return (
+    <>
+      {problem.sheet.map((t, i) => (
+        <Table key={i} table={t} problem={problem} />
+      ))}
+    </>
+  );
+}
+
 /** 問題文と、問題として与える表・決算整理事項（答案用紙より上の部分） */
 export function ProblemContext({ problem }: { problem: FillProblem }) {
   return (
