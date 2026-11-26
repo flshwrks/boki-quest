@@ -4,7 +4,7 @@ import { EXAM_BANK, unusedTraps } from "@/content/examBank";
 import { CONFUSABLE, accountChoices } from "@/content/examChoices";
 import { isAccountName } from "@/engine/accounts";
 import { LESSONS } from "@/content/lessons";
-import { SUB_BOOKS, closingProblem, ledgerProblem, subBookProblem } from "@/content/mockExam";
+import { SUB_BOOKS, allowanceLedgerProblem, assetLedgerProblem, closingProblem, ledgerProblem, subBookProblem, taxLedgerProblem } from "@/content/mockExam";
 import { newGame, practiceFromHistory, turnLessonPage } from "./logic";
 import { seededRand } from "./random";
 import {
@@ -49,15 +49,16 @@ function checkColumn(p: FillProblem, table: FillTable, col: number, signed?: (ro
 
 describe("模擬試験の問題", () => {
   it("勘定記入：左右の合計が一致し、配点は10点", () => {
-    for (let seed = 1; seed <= 40; seed++) {
-      const p = ledgerProblem(seededRand(seed));
-      expect(points(p)).toBe(10);
-      for (const t of p.sheet) {
-        checkColumn(p, t, 2);
-        checkColumn(p, t, 5);
+    for (const make of [ledgerProblem, taxLedgerProblem, assetLedgerProblem, allowanceLedgerProblem])
+      for (let seed = 1; seed <= 40; seed++) {
+        const p = make(seededRand(seed));
+        expect(points(p)).toBe(10);
+        for (const t of p.sheet) {
+          checkColumn(p, t, 2);
+          checkColumn(p, t, 5);
+        }
+        for (const b of p.blanks) if (b.kind === "amount") expect(Number.isInteger(b.answer) && (b.answer as number) > 0).toBe(true);
       }
-      for (const b of p.blanks) if (b.kind === "amount") expect(Number.isInteger(b.answer) && (b.answer as number) > 0).toBe(true);
-    }
   });
 
   it("補助簿：答えは選択肢の中から選べ、配点は10点", () => {

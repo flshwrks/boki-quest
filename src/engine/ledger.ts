@@ -83,12 +83,23 @@ export function statements(entries: Entry[]): Statements {
   return s;
 }
 
-/** 貸借対照表で、控除科目（引当金・累計額）を差し引く資産ごとにまとめる。対象のうち残高のある最初の資産の下に置く */
+/**
+ * 貸借対照表で、控除科目（引当金・累計額）を差し引く資産ごとにまとめる。
+ * 対象の資産が2つ以上あるとき（受取手形と売掛金の貸倒引当金など）は、残高の割合で分けてそれぞれの下に置く（本番の貸借対照表の形）。
+ * 端数は最後の資産に寄せて、合計を元の金額に合わせる
+ */
 export function contrasUnder(s: Statements): Map<AccountName, Row[]> {
   const map = new Map<AccountName, Row[]>();
+  const put = (target: AccountName, row: Row) => map.set(target, [...(map.get(target) ?? []), row]);
   for (const c of s.contras) {
-    const target = (CONTRA_TARGETS[c.account] ?? []).find((t) => s.assets.some((x) => x.account === t));
-    if (target) map.set(target, [...(map.get(target) ?? []), c]);
+    const targets = (CONTRA_TARGETS[c.account] ?? []).flatMap((t) => s.assets.filter((x) => x.account === t));
+    const base = sumAmounts(targets);
+    let left = c.amount;
+    targets.forEach((t, i) => {
+      const amount = i === targets.length - 1 ? left : Math.round((c.amount * t.amount) / base);
+      left -= amount;
+      put(t.account, { account: c.account, amount });
+    });
   }
   return map;
 }

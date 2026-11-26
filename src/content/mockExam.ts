@@ -353,6 +353,373 @@ function unearnedLedger(rand: Rand): FillProblem {
 
 export const ledgerProblem = (rand: Rand) => pick(rand, [prepaidLedger, accruedLedger, unearnedLedger])(rand);
 
+const TAX = "法人税、住民税及び事業税" as const;
+
+/** 法人税等の流れ：未払法人税等の納付 → 中間納付 → 決算で計上 → 損益勘定から繰越利益剰余金へ */
+export function taxLedgerProblem(rand: Rand): FillProblem {
+  const prev = 10000 * ri(rand, 30, 90);
+  const purchases = 100000 * ri(rand, 30, 60);
+  const salaries = 100000 * ri(rand, 8, 15);
+  const rent = 10000 * ri(rand, 24, 48);
+  const pretax = 100000 * ri(rand, 20, 60);
+  const sales = pretax + purchases + salaries + rent;
+  const tax = (pretax * 30) / 100;
+  const interim = 10000 * Math.floor((tax * ri(rand, 30, 60)) / 100 / 10000);
+  const due = tax - interim;
+  const net = pretax - tax;
+  const im = pick(rand, [11, 12]);
+  const b = blanks();
+  const opts = ["前期繰越", "次期繰越", "損益", "諸口", "現金", "普通預金", TAX, "仮払法人税等", "未払法人税等", "繰越利益剰余金"];
+  const sheet = [
+    ledgerTable(
+      TAX,
+      [
+        [
+          "3/31",
+          b.select(
+            "諸口",
+            opts,
+            withTrap(
+              "決算の仕訳は（借）法人税等／（貸）仮払法人税等・未払法人税等。相手の科目が2つ以上あるときは、摘要に「諸口」と書く。",
+              "相手の科目を1つだけ書くと誤り。",
+            ),
+          ),
+          b.amount(tax, undefined, `税引前当期純利益 ${fmt(pretax)}円 × 30% = ${fmt(tax)}円。`),
+          "3/31",
+          "損益",
+          fmt(tax),
+        ],
+      ],
+      tax,
+    ),
+    ledgerTable(
+      "仮払法人税等",
+      [
+        [
+          `${im}/30`,
+          "普通預金",
+          fmt(interim),
+          "3/31",
+          b.select(TAX, opts, "決算の仕訳（貸）仮払法人税等。相手は「法人税、住民税及び事業税」。中間納付の分を消して、法人税等の一部にあてる。"),
+          fmt(interim),
+        ],
+      ],
+      interim,
+    ),
+    ledgerTable(
+      "未払法人税等",
+      [
+        [
+          "5/25",
+          "現金",
+          fmt(prev),
+          "4/1",
+          b.select("前期繰越", opts, "前期の決算で計上した未払法人税等（負債）は、期首に「前期繰越」として貸方に書く。"),
+          fmt(prev),
+        ],
+        [
+          "3/31",
+          b.select("次期繰越", opts, "期末に残った未払法人税等は、「次期繰越」として借方に書いて締め切る。"),
+          fmt(due),
+          "3/31",
+          TAX,
+          b.amount(
+            due,
+            undefined,
+            withTrap(
+              `法人税等${fmt(tax)}円から、中間納付の${fmt(interim)}円を引いた${fmt(due)}円。`,
+              `法人税等の全額${fmt(tax)}円ではない。払い済みの仮払法人税等を差し引く。`,
+            ),
+          ),
+        ],
+      ],
+      prev + due,
+    ),
+    ledgerTable(
+      "損益",
+      [
+        ["3/31", "仕入", fmt(purchases), "3/31", "売上", fmt(sales)],
+        ["〃", "給料", fmt(salaries), "", "", ""],
+        ["〃", "支払家賃", fmt(rent), "", "", ""],
+        ["〃", b.select(TAX, opts, "法人税等の勘定の残高を、損益勘定の借方に振り替える（（借）損益／（貸）法人税等）。"), fmt(tax), "", "", ""],
+        [
+          "〃",
+          b.select(
+            "繰越利益剰余金",
+            opts,
+            "損益勘定の貸借の差額＝当期純利益。これを繰越利益剰余金に振り替えて締め切る（（借）損益／（貸）繰越利益剰余金）。",
+          ),
+          b.amount(
+            net,
+            undefined,
+            withTrap(
+              `売上${fmt(sales)}円 −（仕入・給料・支払家賃・法人税等の合計${fmt(sales - net)}円）= ${fmt(net)}円。`,
+              "法人税等を引いたあとの金額（税引後）。税引前の利益をそのまま振り替えると、左右の合計が合わない。",
+            ),
+          ),
+          "",
+          "",
+          "",
+        ],
+      ],
+      sales,
+    ),
+  ];
+  return ledgerProblemOf(
+    [
+      `${FISCAL}の、当期の法人税、住民税及び事業税に関する取引は次のとおりである。`,
+      `5月25日：前期の確定申告を行い、前期末に計上した未払法人税等${fmt(prev)}円を現金で納付した。`,
+      `${im}月30日：中間申告を行い、${fmt(interim)}円を普通預金口座から納付した。`,
+      "3月31日：決算において、税引前当期純利益の30％を法人税、住民税及び事業税として計上した。収益と費用は損益勘定に振り替え、当期純利益を繰越利益剰余金勘定に振り替える。",
+    ],
+    sheet,
+    b,
+    [
+      {
+        text: `5月25日：前期末に計上した未払法人税等${fmt(prev)}円を現金で納付した。`,
+        answer: flow("未払法人税等", "現金", prev),
+        trap: "前期の法人税等は前期の決算で費用にしてある。納付のときは未払法人税等を減らすだけで、法人税等（費用）は使わない。",
+      },
+      {
+        text: `${im}月30日：中間申告を行い、${fmt(interim)}円を普通預金口座から納付した。`,
+        answer: flow("仮払法人税等", "普通預金", interim),
+        note: "当期の税額はまだ決まっていないので、仮払法人税等（資産）にしておく。",
+      },
+      {
+        text: "3月31日（決算）：税引前当期純利益の30％を法人税、住民税及び事業税として計上する。",
+        answer: entry(
+          [[TAX, tax]],
+          [
+            ["仮払法人税等", interim],
+            ["未払法人税等", due],
+          ],
+        ),
+        note: `損益勘定の収益 − 費用（法人税等の前）が税引前当期純利益：${fmt(sales)} − ${fmt(purchases)} − ${fmt(salaries)} − ${fmt(rent)} = ${fmt(pretax)}円。× 30% = ${fmt(tax)}円。`,
+        trap: `税引前当期純利益は問題文に書かれていない。損益勘定の売上から仕入・給料・支払家賃を引いて自分で出す。中間納付の${fmt(interim)}円は仮払法人税等を消すのにあて、残りの${fmt(due)}円が未払。`,
+      },
+      { text: "3月31日（決算）：法人税等の勘定の残高を、損益勘定に振り替える。", answer: flow("損益", TAX, tax) },
+      {
+        text: "3月31日（決算）：損益勘定で計算した当期純利益を、繰越利益剰余金勘定に振り替える。",
+        answer: flow("損益", "繰越利益剰余金", net),
+        trap: `振り替えるのは法人税等を引いたあとの当期純利益${fmt(net)}円。税引前の${fmt(pretax)}円ではない。`,
+      },
+    ],
+  );
+}
+
+/** 経過期間の月数（取得月を含めて ×5年3月まで）。当期は×5年4月1日〜×6年3月31日 */
+const monthsBefore = (year: number, month: number) => (5 - year) * 12 + (4 - month);
+
+/** m月1日から3月31日（期末）までの月数。m月も1か月に数える（10月なら6か月、1月なら3か月） */
+const monthsToMarch = (m: number) => (m >= 4 ? 16 - m : 4 - m);
+
+/** 固定資産：備品勘定・備品減価償却累計額勘定・減価償却費勘定。前期繰越の累計額は取得日から自分で計算する */
+export function assetLedgerProblem(rand: Rand): FillProblem {
+  const life = pick(rand, [5, 6, 8]);
+  const ay = ri(rand, 1, 3);
+  const am = pick(rand, [4, 7, 10]);
+  const cost = life * 12 * 1000 * ri(rand, 4, 10);
+  const annual = cost / life;
+  const past = monthsBefore(ay, am);
+  const before = (annual * past) / 12;
+  const bm = pick(rand, [8, 9, 10, 11, 12, 1]);
+  const used = monthsToMarch(bm);
+  const extra = life * 12 * 1000 * ri(rand, 2, 6);
+  const extraDep = ((extra / life) * used) / 12;
+  const dep = annual + extraDep;
+  const by = bm >= 4 ? 5 : 6;
+  const b = blanks();
+  const opts = ["前期繰越", "次期繰越", "損益", "未払金", "普通預金", "備品", "減価償却費", "備品減価償却累計額"];
+  const sheet = [
+    ledgerTable(
+      "備品",
+      [
+        [
+          "4/1",
+          "前期繰越",
+          fmt(cost),
+          "3/31",
+          b.select("次期繰越", opts, "期末に残っている備品は、「次期繰越」として貸方に書いて締め切る。"),
+          b.amount(
+            cost + extra,
+            undefined,
+            withTrap(
+              `前からある${fmt(cost)}円＋当期に買った${fmt(extra)}円 = ${fmt(cost + extra)}円。`,
+              "間接法なので、減価償却をしても備品の勘定は取得原価のまま（減らさない）。",
+            ),
+          ),
+        ],
+        [
+          `${bm}/1`,
+          b.select("未払金", opts, "（借）備品／（貸）未払金。摘要は相手の科目。商品ではないので、後払いは買掛金ではなく未払金。"),
+          fmt(extra),
+          "",
+          "",
+          "",
+        ],
+      ],
+      cost + extra,
+    ),
+    ledgerTable(
+      "備品減価償却累計額",
+      [
+        [
+          "3/31",
+          "次期繰越",
+          b.amount(before + dep, undefined, `前期繰越${fmt(before)}円＋当期の減価償却費${fmt(dep)}円 = ${fmt(before + dep)}円。`),
+          "4/1",
+          "前期繰越",
+          b.amount(
+            before,
+            undefined,
+            withTrap(
+              `×${ay}年${am}月から×5年3月までの${past}か月分：${fmt(annual)}円 × ${past}/12 = ${fmt(before)}円。`,
+              `取得した年度は月割（${am}月〜3月の${monthsToMarch(am)}か月）。年数だけで数えると、ずれる。`,
+            ),
+          ),
+        ],
+        [
+          "",
+          "",
+          "",
+          "3/31",
+          b.select("減価償却費", opts, "決算の仕訳（借）減価償却費／（貸）備品減価償却累計額。摘要は相手の科目「減価償却費」。"),
+          b.amount(
+            dep,
+            undefined,
+            withTrap(
+              `前からある備品${fmt(annual)}円（1年分）＋${bm}月に買った備品 ${fmt(extra)} ÷ ${life}年 × ${used}/12 = ${fmt(extraDep)}円。合計${fmt(dep)}円。`,
+              `${bm}月に買った分は、${bm}月〜3月の${used}か月分だけ。`,
+            ),
+          ),
+        ],
+      ],
+      before + dep,
+    ),
+    ledgerTable(
+      "減価償却費",
+      [["3/31", "備品減価償却累計額", fmt(dep), "3/31", b.select("損益", opts, "費用の勘定は、残高を「損益」に振り替えて締め切る。"), fmt(dep)]],
+      dep,
+    ),
+  ];
+  return ledgerProblemOf(
+    [
+      `当社（会計期間は4月1日から3月31日までの1年間、当期は×5年4月1日から×6年3月31日まで）は、備品の減価償却を定額法（残存価額ゼロ、耐用年数${life}年）、間接法で行っている。取得した年度の減価償却費は月割で計算する。`,
+      `期首の備品は、×${ay}年${am}月1日に取得した${fmt(cost)}円だけである。`,
+      `×${by}年${bm}月1日に備品${fmt(extra)}円を購入し、代金は翌月末に支払うこととした（同日から使用）。`,
+    ],
+    sheet,
+    b,
+    [
+      { text: `×${by}年${bm}月1日：備品${fmt(extra)}円を購入し、代金は翌月末に支払う。`, answer: flow("備品", "未払金", extra) },
+      {
+        text: "3月31日（決算）：当期の減価償却費を計上する。",
+        answer: flow("減価償却費", "備品減価償却累計額", dep),
+        note: `前からある備品は1年分${fmt(annual)}円、${bm}月に買った備品は${used}か月分${fmt(extraDep)}円。`,
+        trap: `当期に買った備品を1年分償却しない。${bm}月も1か月に数えて${used}か月分。`,
+      },
+      { text: "3月31日（決算）：減価償却費の勘定の残高を、損益勘定に振り替える。", answer: flow("損益", "減価償却費", dep) },
+    ],
+  );
+}
+
+/** 貸倒引当金：前期繰越 → 前期分の貸倒れで取り崩し → 決算で差額補充。当期分の貸倒れは引当金を使わない */
+export function allowanceLedgerProblem(rand: Rand): FillProblem {
+  const opening = 1000 * ri(rand, 12, 30);
+  const used = 1000 * ri(rand, 3, opening / 1000 - 4);
+  const lossNow = 1000 * ri(rand, 2, 9);
+  const rate = pick(rand, [2, 3]);
+  const ending = 100000 * ri(rand, 15, 30);
+  const target = (ending * rate) / 100;
+  const add = target - (opening - used);
+  const m1 = ri(rand, 5, 9);
+  const m2 = pick(rand, [10, 11, 12, 1, 2]);
+  const d1 = `${m1}/${ri(rand, 5, 25)}`;
+  const d2 = `${m2}/${ri(rand, 5, 25)}`;
+  const b = blanks();
+  const opts = ["前期繰越", "次期繰越", "損益", "売掛金", "貸倒引当金", "貸倒引当金繰入", "貸倒損失"];
+  const sheet = [
+    ledgerTable(
+      "貸倒引当金",
+      [
+        [
+          d1,
+          b.select("売掛金", opts, "前期の売掛金の貸倒れは（借）貸倒引当金／（貸）売掛金。摘要は相手の科目「売掛金」。"),
+          b.amount(used, undefined, `前期に販売した分の貸倒れ${fmt(used)}円だけ、引当金を取り崩す。`),
+          "4/1",
+          "前期繰越",
+          fmt(opening),
+        ],
+        [
+          "3/31",
+          b.select("次期繰越", opts, "期末の残高は「次期繰越」として借方に書いて締め切る。"),
+          b.amount(target, undefined, `売掛金の期末残高${fmt(ending)}円 × ${rate}% = ${fmt(target)}円。決算後の引当金の残高はちょうどこの額になる。`),
+          "3/31",
+          b.select("貸倒引当金繰入", opts, "決算の仕訳（借）貸倒引当金繰入／（貸）貸倒引当金。摘要は相手の科目。"),
+          b.amount(
+            add,
+            undefined,
+            withTrap(
+              `見積額${fmt(target)}円 −（前期繰越${fmt(opening)} − 取り崩し${fmt(used)} = ${fmt(opening - used)}円）= ${fmt(add)}円（差額補充法）。`,
+              `期首の${fmt(opening)}円ではなく、期中に取り崩したあとの残高${fmt(opening - used)}円との差額。`,
+            ),
+          ),
+        ],
+      ],
+      used + target,
+    ),
+    ledgerTable(
+      "貸倒損失",
+      [
+        [
+          d2,
+          "売掛金",
+          b.amount(
+            lossNow,
+            undefined,
+            withTrap(
+              `当期に販売した分の貸倒れ${fmt(lossNow)}円は、全額を貸倒損失にする。`,
+              "当期に生じた売掛金には引当金が設定されていないので、貸倒引当金は使わない。",
+            ),
+          ),
+          "3/31",
+          b.select("損益", opts, "費用の勘定は、残高を「損益」に振り替えて締め切る。"),
+          fmt(lossNow),
+        ],
+      ],
+      lossNow,
+    ),
+  ];
+  return ledgerProblemOf(
+    [
+      `${FISCAL}の、貸倒れと貸倒引当金に関する資料は次のとおりである。期首の貸倒引当金の残高は${fmt(opening)}円であった。`,
+      `${m1}月：得意先が倒産し、前期に販売した商品の売掛金${fmt(used)}円が貸し倒れた。`,
+      `${m2}月：別の得意先が倒産し、当期に販売した商品の売掛金${fmt(lossNow)}円が貸し倒れた。`,
+      `3月31日：売掛金の期末残高${fmt(ending)}円に対して${rate}％の貸倒引当金を、差額補充法により設定する。`,
+    ],
+    sheet,
+    b,
+    [
+      {
+        text: `${m1}月：前期に販売した商品の売掛金${fmt(used)}円が貸し倒れた。`,
+        answer: flow("貸倒引当金", "売掛金", used),
+        note: "前期末に備えておいた貸倒引当金を取り崩す。",
+      },
+      {
+        text: `${m2}月：当期に販売した商品の売掛金${fmt(lossNow)}円が貸し倒れた。`,
+        answer: flow("貸倒損失", "売掛金", lossNow),
+        trap: "当期に生じた売掛金の貸倒れには、引当金を使わない（引当金は前期末の売掛金に備えたもの）。貸倒引当金の勘定には出てこない。",
+      },
+      {
+        text: "3月31日（決算）：貸倒引当金を差額補充法で設定する。",
+        answer: flow("貸倒引当金繰入", "貸倒引当金", add),
+        note: `見積額${fmt(target)}円と、取り崩したあとの残高${fmt(opening - used)}円との差額${fmt(add)}円を繰り入れる。`,
+        trap: `差額は、期首の${fmt(opening)}円ではなく、${m1}月に取り崩したあとの${fmt(opening - used)}円から計算する。`,
+      },
+    ],
+  );
+}
+
 // ───────── 第2問(2) 補助簿の選択 ─────────
 
 export const SUB_BOOKS = [
@@ -369,7 +736,10 @@ export const SUB_BOOKS = [
 ];
 
 /** 取引と、記入する補助簿（答え）と、その仕訳と、つまずきやすい点。補助簿は仕訳に出る科目から決まる */
-export const SUB_BOOK_CASES: [string, string[], string, string][] = [
+/** 補助簿の選択の1問：取引・記入する補助簿（答え）・その仕訳・つまずきやすい点 */
+type SubBookCase = [text: string, books: string[], journal: string, trap: string];
+
+export const SUB_BOOK_CASES: SubBookCase[] = [
   ["商品80,000円を仕入れ、代金のうち半額は約束手形を振り出して支払い、残額は掛けとした。", ["仕入帳", "商品有高帳", "支払手形記入帳", "買掛金元帳"], "（借）仕入 80,000／（貸）支払手形 40,000・買掛金 40,000", "支払い方が2つ（手形と掛け）なので、支払手形記入帳と買掛金元帳の両方に書く。商品を仕入れたので仕入帳・商品有高帳も。"],
   ["商品120,000円を売り上げ、代金は得意先振出しの約束手形で受け取った。", ["売上帳", "商品有高帳", "受取手形記入帳"], "（借）受取手形 120,000／（貸）売上 120,000", "掛けではないので売掛金元帳には書かない。受け取った手形は受取手形記入帳。商品が出ていくので商品有高帳にも書く。"],
   ["売掛金60,000円が当座預金口座に振り込まれた。", ["当座預金出納帳", "売掛金元帳"], "（借）当座預金 60,000／（貸）売掛金 60,000", "商品は動いていないので、売上帳・商品有高帳には書かない（売り上げたときにもう書いてある）。"],
@@ -385,24 +755,94 @@ export const SUB_BOOK_CASES: [string, string[], string, string][] = [
   ["商品の注文にあたり、手付金20,000円を現金で支払った。", ["現金出納帳"], "（借）前払金 20,000／（貸）現金 20,000（商品はまだ受け取っていないので仕入ではない。前払金の補助簿はない）", "まだ商品を受け取っていないので、仕入帳・商品有高帳には書かない。前払金の補助簿はない。"],
 ];
 
+/** 本番レベルの取引：支払い方が3つ以上に分かれる・送料込み・現金過不足の判明・小切手の種類など、帳簿を取り違えやすいもの */
+export const SUB_BOOK_HARD: SubBookCase[] = [
+  [
+    "商品400,000円を仕入れ、注文時に支払っていた内金40,000円を差し引いた残額のうち、150,000円は約束手形を振り出して支払い、残額は月末に支払うこととした。",
+    ["仕入帳", "商品有高帳", "支払手形記入帳", "買掛金元帳"],
+    "（借）仕入 400,000／（貸）前払金 40,000・支払手形 150,000・買掛金 210,000",
+    "内金（前払金）には補助簿がない。手形を振り出した分は支払手形記入帳、月末払いの分は買掛金元帳。仕入は内金を含めた400,000円で、仕入帳・商品有高帳に書く。",
+  ],
+  [
+    "商品250,000円（送料込み）を売り渡し、代金のうち180,000円は得意先振出しの約束手形で受け取り、残額は月末に受け取ることとした。なお、発送費3,000円（費用処理する）は現金で支払った。",
+    ["現金出納帳", "売上帳", "商品有高帳", "受取手形記入帳", "売掛金元帳"],
+    "（借）受取手形 180,000・売掛金 70,000・発送費 3,000／（貸）売上 250,000・現金 3,000",
+    "代金の受け取り方が手形と掛けの2つ、さらに発送費を現金で払っているので、5つの帳簿に書く。発送費の補助簿はないが、現金が減るので現金出納帳に書く。",
+  ],
+  [
+    "以前に現金の実際有高が帳簿残高より9,000円不足していたため現金過不足で処理していたが、本日、買掛金の支払額12,000円と、手数料の受取額3,000円の記帳漏れであることが判明した。",
+    ["買掛金元帳"],
+    "（借）買掛金 12,000／（貸）受取手数料 3,000・現金過不足 9,000",
+    "現金は、不足を見つけた日にもう実際の額に直してある。今日の仕訳に現金は出てこないので、現金出納帳には書かない。買掛金が減るので買掛金元帳だけ。",
+  ],
+  [
+    "得意先から売掛金90,000円を、同店振出しの小切手で回収した。",
+    ["現金出納帳", "売掛金元帳"],
+    "（借）現金 90,000／（貸）売掛金 90,000",
+    "他人が振り出した小切手は現金（通貨代用証券）。当座預金出納帳ではなく現金出納帳に書く。",
+  ],
+  [
+    "得意先から売掛金60,000円を、当社が以前に振り出した小切手で回収した。",
+    ["当座預金出納帳", "売掛金元帳"],
+    "（借）当座預金 60,000／（貸）売掛金 60,000",
+    "自分が振り出した小切手が戻ってきたら、当座預金を増やす。現金出納帳ではなく当座預金出納帳に書く。",
+  ],
+  [
+    "備品300,000円を購入し、代金のうち100,000円は小切手を振り出して支払い、残額は翌月末に支払うこととした。",
+    ["当座預金出納帳", "固定資産台帳"],
+    "（借）備品 300,000／（貸）当座預金 100,000・未払金 200,000",
+    "備品の後払いは未払金で、補助簿はない（買掛金元帳に書かない）。小切手の分は当座預金出納帳、備品は固定資産台帳。",
+  ],
+  [
+    "前期に貸倒れとして処理した売掛金15,000円を、現金で回収した。",
+    ["現金出納帳"],
+    "（借）現金 15,000／（貸）償却債権取立益 15,000",
+    "売掛金は前期に貸倒れで消してあるので、売掛金元帳には書かない。償却債権取立益の補助簿はない。",
+  ],
+  [
+    "得意先から、売掛金の回収として同店振出しの約束手形120,000円を受け取った。",
+    ["受取手形記入帳", "売掛金元帳"],
+    "（借）受取手形 120,000／（貸）売掛金 120,000",
+    "商品は動いていないので売上帳・商品有高帳には書かない。売掛金が手形に置きかわるので、売掛金元帳と受取手形記入帳。",
+  ],
+  [
+    "商品180,000円を仕入れ、代金のうち50,000円は小切手を振り出して支払い、残額は掛けとした。なお、引取運賃2,000円は現金で支払った。",
+    ["現金出納帳", "当座預金出納帳", "仕入帳", "商品有高帳", "買掛金元帳"],
+    "（借）仕入 182,000／（貸）当座預金 50,000・買掛金 130,000・現金 2,000",
+    "支払い方が小切手・掛け・現金の3つ。それぞれ当座預金出納帳・買掛金元帳・現金出納帳に書く。運賃込みの仕入は仕入帳と商品有高帳。",
+  ],
+  [
+    "当期に掛けで販売した商品の売掛金20,000円が、得意先の倒産により貸し倒れた。",
+    ["売掛金元帳"],
+    "（借）貸倒損失 20,000／（貸）売掛金 20,000",
+    "商品は戻ってこないので、売上帳・商品有高帳には書かない（返品とちがう）。得意先の売掛金が減るので売掛金元帳だけ。",
+  ],
+];
+
 export function subBookProblem(rand: Rand): FillProblem {
   const b = blanks();
-  const rows: FillCell[][] = shuffle(SUB_BOOK_CASES, rand)
-    .slice(0, 5)
-    .map(([text, books, journal, trap], i) => [
-      `(${i + 1})`,
-      text,
-      b.multi(
-        books,
-        SUB_BOOKS,
-        withTrap(`仕訳は ${journal}。仕訳に出てくる科目から選ぶと「${books.join("・")}」。${books.includes("商品有高帳") ? "商品が出入りするので商品有高帳にも書く。" : ""}`, trap),
+  // 本番は4〜5つの取引のうち、ほとんどが複合した取引。本番レベルを3つ、基本を2つ
+  const picked = shuffle([...shuffle(SUB_BOOK_HARD, rand).slice(0, 3), ...shuffle(SUB_BOOK_CASES, rand).slice(0, 2)], rand);
+  const rows: FillCell[][] = picked.map(([text, books, journal, trap], i) => [
+    `(${i + 1})`,
+    text,
+    b.multi(
+      books,
+      SUB_BOOKS,
+      withTrap(
+        `仕訳は ${journal}。仕訳に出てくる科目から選ぶと「${books.join("・")}」。${books.includes("商品有高帳") ? "商品が出入りするので商品有高帳にも書く。" : ""}`,
+        trap,
       ),
-    ]);
+    ),
+  ]);
   return {
     title: "第2問(2) 補助簿の選択",
     short: "第2問(2)",
     lesson: "subbooks",
-    lead: ["次の各取引は、どの補助簿に記入されるか。記入される補助簿をすべて選びなさい（各問すべて正しく選んで正解）。"],
+    lead: [
+      "次の各取引は、どの補助簿に記入されるか。記入される補助簿をすべて選びなさい（各問すべて正しく選んで正解）。",
+      "なお、売掛金元帳は「得意先元帳」、買掛金元帳は「仕入先元帳」とも呼ばれ、本番ではどちらの名前でも出る。",
+    ],
     sheet: [{ head: ["", "取引", "記入する補助簿"], rows }],
     blanks: b.score(10),
   };
@@ -483,6 +923,48 @@ function closingCase(rand: Rand): ClosingCase {
   d.支払保険料 = (premium * (12 + pm - 4)) / 12;
   // 売掛金の期末残高（未処理の回収・仮受金の判明で減る。貸倒引当金のもと）
   let receivableEnd = receivable;
+  // 受取手形もあれば、売上債権（受取手形＋売掛金）の両方に貸倒引当金をつける
+  const notesHeld = rand() < 0.5 ? 10000 * ri(rand, 20, 60) : 0;
+  if (notesHeld) d.受取手形 = notesHeld;
+  // 当座預金：貸方残高（当座借越）か、ふつうの借方残高か。借方残高なら、訂正仕訳や未処理の建物の購入（小切手払い）が出る
+  const overdraft = rand() < 0.35;
+  const correction = !overdraft && rand() < 0.45 ? { amount: 10000 * ri(rand, 3, 9), ownCheck: rand() < 0.5 } : null;
+  const nbm = pick(rand, [10, 11, 12, 1, 2]);
+  const newBuilding = !overdraft && rand() < 0.4 ? buildingLife * 12 * 1000 * ri(rand, 5, 12) : 0;
+  const newBuildingUsed = monthsToMarch(nbm);
+  const newBuildingDep = ((newBuilding / buildingLife) * newBuildingUsed) / 12;
+  if (!overdraft) d.当座預金 = newBuilding + 10000 * ri(rand, 30, 70);
+
+  // 0. 訂正（本番では決算整理事項の最初に出ることが多い）
+  if (correction) {
+    const x = correction.amount;
+    if (correction.ownCheck) {
+      items.push(`得意先から売掛金${fmt(x)}円を当社振出しの小切手で回収した際に、借方を現金と記帳していたことが判明した。`);
+      post(
+        flow("当座預金", "現金", x),
+        `誤り（現金／売掛金）を正しい仕訳（当座預金／売掛金）に直す。売掛金は両方に出て変わらないので、（借）当座預金／（貸）現金だけを書く。`,
+        `自分が振り出した小切手は、振り出したときに当座預金を減らしている。戻ってきたら当座預金を増やす（現金ではない）。訂正で現金が${fmt(x)}円減り、当座預金が${fmt(x)}円増える。売掛金は正しく減らしてあるので動かない。`,
+      );
+    } else {
+      items.push(`得意先から売掛金${fmt(x)}円を同店振出しの小切手で回収した際に、借方を当座預金と記帳していたことが判明した。`);
+      post(
+        flow("現金", "当座預金", x),
+        `誤り（当座預金／売掛金）を正しい仕訳（現金／売掛金）に直す。売掛金は両方に出て変わらないので、（借）現金／（貸）当座預金だけを書く。`,
+        `他店振出しの小切手は、すぐ換金できるので現金（通貨代用証券）。訂正で現金が${fmt(x)}円増え、当座預金が${fmt(x)}円減る。売掛金は正しく減らしてあるので、貸倒引当金のもとは変わらない。`,
+      );
+    }
+    focus.add("現金").add("当座預金");
+  }
+  // 0'. 未処理の固定資産の購入（減価償却は月割になる）
+  if (newBuilding) {
+    items.push(`当期の${nbm}月1日に建物${fmt(newBuilding)}円を購入し、代金は小切手を振り出して支払い、同日から使用していたが、未処理である。`);
+    post(
+      flow("建物", "当座預金", newBuilding),
+      "記帳していなかった購入を、まず正しく記帳する。建物が増え、小切手を振り出したので当座預金が減る。",
+      `試算表の建物${fmt(d.建物)}円には、この建物が入っていない。貸借対照表の建物は ${fmt(d.建物)} + ${fmt(newBuilding)} = ${fmt(d.建物 + newBuilding)}円。このあとの減価償却でも、${nbm}月〜3月の${newBuildingUsed}か月分を忘れずに足す。`,
+    );
+    focus.add("建物").add("当座預金");
+  }
 
   // 1. 未処理事項（本番では決算整理事項の前に出ることが多い）
   const pending = rand();
@@ -553,18 +1035,16 @@ function closingCase(rand: Rand): ClosingCase {
     focus.add("売掛金");
   }
   // 4. 当座借越（当座預金が貸方残高になっている）
-  if (rand() < 0.4) {
-    const overdraft = 10000 * ri(rand, 5, 20);
-    c.当座預金 = overdraft;
-    items.push(`当座預金勘定の貸方残高${fmt(overdraft)}円を、当座借越勘定に振り替える。`);
+  if (overdraft) {
+    const owed = 10000 * ri(rand, 5, 20);
+    c.当座預金 = owed;
+    items.push(`当座預金勘定の貸方残高${fmt(owed)}円を、当座借越勘定に振り替える。`);
     post(
-      entry([["当座預金", overdraft]], [["当座借越", overdraft]]),
+      entry([["当座預金", owed]], [["当座借越", owed]]),
       `当座預金の貸方残高は、預金を超えて引き出した分（銀行からの借入れ）。決算では負債の「当座借越」に振り替え、当座預金はゼロにする。`,
       "試算表で当座預金が貸方に載っているのは、残高がマイナス（銀行に借りている）という意味。貸方にあるので、借方に書いてゼロにする。貸借対照表には当座預金ではなく、負債の当座借越として出る。",
     );
     focus.add("当座借越");
-  } else {
-    d.当座預金 = 10000 * ri(rand, 20, 60);
   }
   // 5. 売上原価（期末商品の棚卸）
   const ending = 10000 * ri(rand, 15, 35);
@@ -585,11 +1065,12 @@ function closingCase(rand: Rand): ClosingCase {
   );
   // 6. 貸倒引当金（差額補充法）
   const rate = pick(rand, [2, 3]);
-  const allowance = (receivableEnd * rate) / 100;
-  items.push(`売掛金の期末残高に対して${rate}％の貸倒引当金を、差額補充法により設定する。`);
+  const allowance = ((notesHeld + receivableEnd) * rate) / 100;
+  items.push(`${notesHeld ? "受取手形と" : ""}売掛金の期末残高に対して${rate}％の貸倒引当金を、差額補充法により設定する。`);
   const gap = allowance - c.貸倒引当金;
-  const allowanceNote = `売掛金の期末残高${fmt(receivableEnd)}円 × ${rate}% = ${fmt(allowance)}円。試算表の貸倒引当金${fmt(c.貸倒引当金)}円との差額だけを`;
-  const allowanceTrap = `${
+  const allowanceBase = notesHeld ? `（受取手形${fmt(notesHeld)}円 ＋ 売掛金の期末残高${fmt(receivableEnd)}円）` : `売掛金の期末残高${fmt(receivableEnd)}円`;
+  const allowanceNote = `${allowanceBase} × ${rate}% = ${fmt(allowance)}円。試算表の貸倒引当金${fmt(c.貸倒引当金)}円との差額だけを`;
+  const allowanceTrap = `${notesHeld ? `受取手形${fmt(notesHeld)}円も貸倒れに備える売上債権なので、見積もりのもとに含める（売掛金だけで計算しない）。貸借対照表では、受取手形と売掛金のそれぞれの下に、その残高 × ${rate}%の引当金を書く。` : ""}${
     receivableCuts.length > 0
       ? `表（試算表）の売掛金は${fmt(receivable)}円だが、${receivableCuts.join("と")}で売掛金が減っている。期末残高は ${fmt(receivable)} − ${fmt(receivable - receivableEnd)} = ${fmt(receivableEnd)}円。回収済みの分は貸し倒れる心配がないので、引当金のもとに含めない。`
       : `この問題では売掛金を減らす決算整理事項がないので、試算表の売掛金${fmt(receivable)}円をそのまま使う（未処理の回収や仮受金の判明があれば、その分を引いてから計算する）。`
@@ -602,9 +1083,12 @@ function closingCase(rand: Rand): ClosingCase {
   let newNote = "";
   let newText = "";
   let newTrap = "";
-  if (rand() < 0.5) {
+  if (newBuilding) {
+    newText = `なお、当期に取得した建物も同様に減価償却を行うが、月割計算による。`;
+    newTrap = `試算表の建物${fmt(d.建物)}円（1年分）とは別に、未処理だった${nbm}月取得の建物${fmt(newBuilding)}円を、${nbm}月〜3月の${newBuildingUsed}か月分だけ償却する（買った${nbm}月も1か月に数える）。`;
+  } else if (rand() < 0.5) {
     const bm = pick(rand, [10, 11, 12, 1, 2]);
-    const used = bm >= 4 ? 16 - bm : 4 - bm;
+    const used = monthsToMarch(bm);
     const newCost = life * 12 * 1000 * ri(rand, 2, 6);
     const newDep = (newCost / life) * (used / 12);
     d.備品 += newCost;
@@ -616,15 +1100,18 @@ function closingCase(rand: Rand): ClosingCase {
   items.push(
     `建物について定額法（残存価額ゼロ、耐用年数${buildingLife}年）、備品について定額法（残存価額ゼロ、耐用年数${life}年）により減価償却を行う。${newText}`,
   );
+  const buildingNote = newBuilding
+    ? `建物：前からある${fmt(d.建物)} ÷ ${buildingLife}年 = ${fmt(buildingDep)}円と、当期取得の${fmt(newBuilding)} ÷ ${buildingLife}年 × ${newBuildingUsed}/12 = ${fmt(newBuildingDep)}円で、合計${fmt(buildingDep + newBuildingDep)}円。`
+    : `建物：${fmt(d.建物)} ÷ ${buildingLife}年 = ${fmt(buildingDep)}円。`;
   post(
     entry(
-      [["減価償却費", buildingDep + equipmentDep]],
+      [["減価償却費", buildingDep + newBuildingDep + equipmentDep]],
       [
-        ["建物減価償却累計額", buildingDep],
+        ["建物減価償却累計額", buildingDep + newBuildingDep],
         ["備品減価償却累計額", equipmentDep],
       ],
     ),
-    `建物：${fmt(d.建物)} ÷ ${buildingLife}年 = ${fmt(buildingDep)}円。備品：${newNote ? `前期からある${fmt(dep * life)}円は ÷ ${life}年 = ${fmt(dep)}円。${newNote}合計${fmt(equipmentDep)}円。` : `${fmt(d.備品)} ÷ ${life}年 = ${fmt(dep)}円。`}間接法なので、建物・備品は減らさず、それぞれの減価償却累計額を増やす。`,
+    `${buildingNote}備品：${newNote ? `前期からある${fmt(dep * life)}円は ÷ ${life}年 = ${fmt(dep)}円。${newNote}合計${fmt(equipmentDep)}円。` : `${fmt(d.備品)} ÷ ${life}年 = ${fmt(dep)}円。`}間接法なので、建物・備品は減らさず、それぞれの減価償却累計額を増やす。`,
     `${newTrap}試算表の減価償却累計額（建物${fmt(c.建物減価償却累計額)}円・備品${fmt(c.備品減価償却累計額)}円）は、前期までに償却した合計。今年の償却費の計算には使わず、取得原価（試算表の建物・備品の金額）÷ 耐用年数で計算する。`,
   );
   focus.add("建物減価償却累計額");
@@ -668,17 +1155,32 @@ function closingCase(rand: Rand): ClosingCase {
   );
   // 11. 利息の未払い（当期に借り入れ、利息は返済時に支払う）
   const lm = pick(rand, [10, 11, 12, 1, 2]);
-  const months = lm >= 4 ? 16 - lm : 4 - lm;
+  const months = monthsToMarch(lm);
   const loanRate = pick(rand, [2, 3]);
   const accrued = (((loan * loanRate) / 100) * months) / 12;
-  items.push(
-    `借入金は${lm}月1日に借入期間1年、年利${loanRate}％で借り入れたもので、利息は返済時に元金とともに支払う。利息の未払分を月割で計上する。`,
-  );
-  post(
-    entry([["支払利息", accrued]], [["未払利息", accrued]]),
-    `${lm}月1日から3月31日までの${months}か月分の利息がまだ払われていない。${fmt(loan)} × ${loanRate}% × ${months}/12 = ${fmt(accrued)}円。`,
-    `月数は、借りた${lm}月も1か月に数えて${lm}月〜3月の${months}か月。1年分（${fmt((loan * loanRate) / 100)}円）ではなく、当期に経過した分だけを計上する。借入期間の残りは翌期の費用。`,
-  );
+  if (rand() < 0.5) {
+    items.push(
+      `借入金は${lm}月1日に借入期間1年、年利${loanRate}％で借り入れたもので、利息は返済時に元金とともに支払う。利息の未払分を月割で計上する。`,
+    );
+    post(
+      entry([["支払利息", accrued]], [["未払利息", accrued]]),
+      `${lm}月1日から3月31日までの${months}か月分の利息がまだ払われていない。${fmt(loan)} × ${loanRate}% × ${months}/12 = ${fmt(accrued)}円。`,
+      `月数は、借りた${lm}月も1か月に数えて${lm}月〜3月の${months}か月。1年分（${fmt((loan * loanRate) / 100)}円）ではなく、当期に経過した分だけを計上する。借入期間の残りは翌期の費用。`,
+    );
+  } else {
+    // 前期から借りていて、毎年1回、過去1年分の利息を後払いしている。試算表の支払利息は「1年分 − 期首の再振替」で12か月分ではない
+    const monthly = (loan * loanRate) / 100 / 12;
+    const payMonth = lm === 1 ? 12 : lm - 1;
+    d.支払利息 = monthly * (12 - months);
+    items.push(
+      `借入金は前期の${lm}月1日に借入期間2年で借り入れたもので、利息は毎年${payMonth}月末日に過去1年分を支払っている。利息の未払分を月割で計上する。`,
+    );
+    post(
+      entry([["支払利息", accrued]], [["未払利息", accrued]]),
+      `${lm}月〜3月の${months}か月分が未払い。1か月分は ${fmt(d.支払利息)} ÷ ${12 - months}か月 = ${fmt(monthly)}円なので、${fmt(monthly)} × ${months}か月 = ${fmt(accrued)}円。`,
+      `問題文に利率は書かれていない。表（試算表）の支払利息${fmt(d.支払利息)}円は1年分ではなく、${payMonth}月末に払った12か月分から、期首の再振替で戻した前期の未払分（${months}か月分）を引いた${12 - months}か月分。ここから1か月分${fmt(monthly)}円を逆算する。整理後の支払利息は${fmt(d.支払利息 + accrued)}円で、ちょうど12か月分になる。`,
+    );
+  }
 
   // 12. 家賃の経過勘定（前受か未収のどちらか）
   const monthlyRent = 1000 * ri(rand, 5, 12);
@@ -776,12 +1278,25 @@ export function closingProblem(rand: Rand): FillProblem {
   const plTotal = sumAmounts(s.revenues);
 
   // 貸借対照表（勘定式）：控除科目は、差し引く資産のすぐ下に「△」で書く
+  // 受取手形と売掛金の両方があれば、貸倒引当金は残高の割合でそれぞれの下に分かれる（contrasUnder）
   const under = contrasUnder(s);
+  const allowanceSplit = s.assets.filter((a) => a.account === "受取手形" || a.account === "売掛金").length > 1;
+  const contraCell = (asset: AccountName, k: { account: AccountName; amount: number }): FillCell =>
+    allowanceSplit && k.account === "貸倒引当金"
+      ? b.amount(
+          k.amount,
+          "△",
+          withTrap(
+            `${asset}の期末残高 × 率 = ${fmt(k.amount)}円。貸倒引当金は、受取手形と売掛金の残高ごとに分けて、それぞれの下に書く。`,
+            "合計の金額を売掛金の下にまとめて書かない。受取手形の下にも、その分の引当金を書く。",
+          ),
+        )
+      : cell(k.account, k.amount, "△");
   const assets: FillCell[][] = s.assets
     .filter((a) => categoryOf(a.account) === "asset")
     .flatMap((a) => [
       [statementLabel(a.account), cell(a.account, a.amount)],
-      ...(under.get(a.account) ?? []).map((k) => [`　${statementLabel(k.account)}`, cell(k.account, k.amount, "△")]),
+      ...(under.get(a.account) ?? []).map((k) => [`　${statementLabel(k.account)}`, contraCell(a.account, k)]),
     ]);
   const claims: FillCell[][] = [
     ...s.liabilities.map((l): FillCell[] => [statementLabel(l.account), cell(l.account, l.amount)]),
