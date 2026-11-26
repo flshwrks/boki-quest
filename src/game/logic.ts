@@ -15,7 +15,7 @@ import { CLOSING_PLAN, OPENING_PLAN } from "@/content/eventsClosing";
 import { fmt } from "@/engine/format";
 export type { Rand } from "./random";
 import { type Rand, shuffle } from "./random";
-import type { CharacterId, Choice, DayStats, ItemId, PracticeRecord, Effect, ExamQuestion, ExamSession, GameState, JournalRecord, LessonId, QueueItem, ResultInfo, Transaction, TxSession } from "./types";
+import type { CharacterId, Choice, DayStats, ItemId, PracticeRecord, Effect, ExamQuestion, ExamSession, GameState, JournalRecord, LessonId, Mistake, QueueItem, ResultInfo, Transaction, TxSession } from "./types";
 
 
 const emptyDay = (): DayStats => ({ sales: 0, purchases: 0, correct: 0, firstTry: 0, bestCombo: 0 });
@@ -124,6 +124,8 @@ export function initialState(shopName: string): GameState {
     practice: [],
     mocks: [],
     practiceLog: [],
+    fillMistakes: [],
+    noteMemos: {},
     autoPost: false,
     today: emptyDay(),
     phase: { kind: "dayStart" },
@@ -777,9 +779,23 @@ export function nextDay(state: GameState, rand: Rand = Math.random): GameState {
   return startDay({ ...state, day: state.day + 1, today: emptyDay(), reputation: repAfterDay(state) }, rand);
 }
 
-/** 間違えた審査・模試の問題を、苦手として記録する形にする */
-const examMistakes = (state: GameState, questions: ExamQuestion[], graded: boolean[]) =>
-  questions.filter((_, i) => !graded[i]).map((q) => ({ day: state.day, templateId: `exam:${q.lesson}`, exam: q.text }));
+/** 間違えた問題の記録（自分の答えも残す） */
+export const examMistake = (day: number, q: ExamQuestion, given: Entry | null): Mistake => ({ day, templateId: `exam:${q.lesson}`, exam: q.text, ...(given && { given }) });
+
+/**
+ * 苦手の記録を更新する：正解した問題（solved）の前のミスは克服済みにし、新しいミス（added）を足す。
+ * 自分の答えは最後の1つだけ見せるので、同じ問題の古い記録からは外す（セーブを大きくしない）
+ */
+export function noteMistakes(list: Mistake[], solved: Set<string>, added: Mistake[]): Mistake[] {
+  const again = new Set(added.map((m) => m.exam));
+  const kept = list.map((m) => {
+    const resolved = solved.has(m.exam) && !m.resolved ? { ...m, resolved: true } : m;
+    if (!again.has(m.exam) || !resolved.given) return resolved;
+    const { given: _, ...rest } = resolved;
+    return rest;
+  });
+  return [...kept, ...added];
+}
 
 /** 習った論点の問題から n 問。なるべく論点が重ならないようにし、newestFirst なら新しく習った論点を優先する */
 export function pickQuestions(state: GameState, n: number, rand: Rand, newestFirst = true): ExamQuestion[] {
@@ -845,7 +861,10 @@ export function gradeQuestions(state: GameState, questions: ExamQuestion[], answ
     return !!a && sameEntry(a, q.answer);
   });
   const logged = logPractices(state, questions.map((q, i) => ({ lesson: q.lesson, ok: graded[i] })));
-  return { graded, state: { ...logged, mistakes: [...state.mistakes, ...examMistakes(state, questions, graded)] } };
+  // 前に間違えた問題に正解したら克服済みにし、間違えた問題を苦手に加える
+  const solved = new Set(questions.filter((_, i) => graded[i]).map((q) => q.text));
+  const added = questions.flatMap((q, i) => (graded[i] ? [] : [examMistake(state.day, q, answers[i])]));
+  return { graded, state: { ...logged, mistakes: noteMistakes(state.mistakes, solved, added) } };
 }
 
 /** 結果を見終えたあと。合格なら昇格、不合格なら2日後に再挑戦 */

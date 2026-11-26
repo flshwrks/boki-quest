@@ -220,7 +220,33 @@ export interface Mistake {
   day: number;
   templateId: string;
   exam: string;
-  /** 苦手ドリルで正解したら克服済み */
+  /** 苦手ドリル・模試で正解したら克服済み */
+  resolved?: boolean;
+  /** 自分の答え（振り返りノートで見せる。2026-11-26 より前の記録にはない） */
+  given?: Entry;
+}
+
+/**
+ * 第2問・第3問の空欄の間違い（振り返りノートのもと）。数字は毎回変わるので、空欄の場所（key）でまとめ、
+ * 求め方（why）はそのときの問題の数字のまま残す
+ */
+export interface FillMistake {
+  /** 最後に間違えた日 */
+  day: number;
+  /** 間違えた回数（同じ場所の間違いは1件にまとめ、内容は最後の回のものにする） */
+  misses: number;
+  /** 出題形式（examFormats.ts の id） */
+  format: string;
+  /** 形式＋数字を除いた空欄の場所。同じ key の空欄に正解すると克服済み */
+  key: string;
+  /** 空欄の場所（「損益計算書：「減価償却費」」など） */
+  label: string;
+  /** その行の取引の文（補助簿の選択・語群選択など、場所だけではわからないもの） */
+  context?: string;
+  answer: string;
+  /** 自分の答え。空欄のままなら "" */
+  given: string;
+  why: string;
   resolved?: boolean;
 }
 
@@ -275,7 +301,8 @@ export type Phase =
   | { kind: "training" }
   | { kind: "drill"; drill: DrillSession }
   | { kind: "mock"; mock: MockSession }
-  | { kind: "practice"; practice: ProblemPractice };
+  | { kind: "practice"; practice: ProblemPractice }
+  | { kind: "notes" };
 
 /** 苦手ドリル。1問ずつ答え合わせする */
 export interface DrillSession {
@@ -355,6 +382,8 @@ export interface ProblemPractice {
   checks?: (boolean | null)[];
   /** 採点したら空欄ごとの正誤 */
   results: boolean[] | null;
+  /** ガイドつきで間違えた欄に、最初に書いた答え（正解で上書きされる前の答え。振り返りノートで見せる） */
+  tried?: FillAnswer[];
 }
 
 /** 模擬試験。第1問は仕訳15問（各3点）、第2問・第3問は穴埋め */
@@ -473,6 +502,10 @@ export interface GameState {
   mocks: MockResult[];
   /** 第2問・第3問の問題演習の成績 */
   practiceLog: PracticeResult[];
+  /** 第2問・第3問で間違えた空欄（振り返りノート） */
+  fillMistakes: FillMistake[];
+  /** 振り返りノートの自分のメモ（"lesson:論点" / "format:形式" → 文） */
+  noteMemos: Record<string, string>;
   /** 慣れた決済（習熟度★3の論点の後始末）を、見習いのノエルに記帳してもらう */
   autoPost: boolean;
   /** 決算日の間だけ、決算整理を始めた時点の仕訳の件数（精算表の「修正記入」をここから数える） */

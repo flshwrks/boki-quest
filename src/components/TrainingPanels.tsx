@@ -9,6 +9,7 @@ import { EXAM_PASS } from "@/game/logic";
 import { type Memory, memoryOf, retention } from "@/game/memory";
 import { DRILL_SIZE, LESSONS_WITH_QUESTIONS, type Mastery, formatProgress, lessonsLeft, masteryOf, weakLessons } from "@/game/training";
 import type { DrillSession, GameState, LessonId } from "@/game/types";
+import { fillNotes, journalNotes } from "@/game/notes";
 import { QuizCard } from "./Question";
 import { Btn, Portrait, ProgressDots, QuitButton, Win } from "./ui";
 
@@ -59,9 +60,11 @@ export function TrainingHub({
   onMock,
   onLesson,
   onPractice,
+  onNotes,
 }: {
   state: GameState;
   onClose: () => void;
+  onNotes: () => void;
   onDrill: (lesson: LessonId | null) => void;
   onMock: () => void;
   onLesson: (lesson: LessonId) => void;
@@ -73,7 +76,9 @@ export function TrainingHub({
   const soloPassed = EXAM_FORMATS.filter((f) => (progress.get(f.id)?.bestSolo ?? 0) >= 0.7).length;
   const memory = memoryOf(state.practice);
   const learned = (id: LessonId) => state.lessonsDone.includes(id);
-  const open = state.mistakes.filter((m) => !m.resolved).length;
+  // 振り返りノートと同じ数え方（同じ問題・同じ場所の間違いは1つ）
+  const open = journalNotes(state).reduce((a, g) => a + g.open, 0);
+  const openFills = fillNotes(state).reduce((a, g) => a + g.open, 0);
   const weakest = weakLessons(state, mastery, memory)[0];
   const left = lessonsLeft(state);
   const best = state.mocks.reduce((a, m) => Math.max(a, m.score), 0);
@@ -99,6 +104,16 @@ export function TrainingHub({
         </p>
         <Btn onClick={() => onDrill(null)} disabled={!state.lessonsDone.some((id) => LESSONS_WITH_QUESTIONS.has(id))}>
           おまかせドリル（{DRILL_SIZE}問）
+        </Btn>
+      </section>
+
+      <section className="mb-4">
+        <h3 className="mb-1 text-gold">振り返りノート</h3>
+        <p className="mb-2 text-xs text-dim">
+          間違えた問題（第1問の仕訳、第2問・第3問の空欄）が、正解・自分の答え・つまずきやすい点とともに論点ごとにたまる。自分のメモも書け、まとめてコピーもできる。
+        </p>
+        <Btn variant="ghost" onClick={onNotes}>
+          ノートを開く（未克服 第1問 {open}問・第2問/第3問 {openFills}か所）
         </Btn>
       </section>
 

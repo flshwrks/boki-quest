@@ -61,6 +61,9 @@ import {
   setMockAnswer,
   setMockFill,
   startDrill,
+  openNotes,
+  closeNotes,
+  setNoteMemo,
   startMock,
   startPractice,
   checkPracticeStep,
@@ -83,6 +86,8 @@ import { ExamPanel } from "./ExamPanel";
 import { MockExamPanel } from "./MockExamPanel";
 import { PracticePanel } from "./PracticePanel";
 import { DrillPanel, TrainingHub } from "./TrainingPanels";
+import { NotesPanel } from "./NotesPanel";
+import { accountChoices } from "@/content/examChoices";
 import { type InputMode, JournalInput } from "./JournalInput";
 import { LedgerViz } from "./LedgerViz";
 import { LessonView } from "./LessonView";
@@ -179,6 +184,7 @@ function inTraining(p: GameState["phase"]): boolean {
     case "drill":
     case "mock":
     case "practice":
+    case "notes":
       return true;
     case "lesson":
     case "lessonDone":
@@ -645,6 +651,18 @@ export default function GameApp() {
           onMock={() => update((s) => startMock(s, rand))}
           onLesson={(lesson) => update((s) => startPrepLesson(s, lesson))}
           onPractice={(format) => update((s) => startPractice(s, format, rand))}
+          onNotes={() => update(openNotes)}
+        />
+      );
+      break;
+    case "notes":
+      panel = (
+        <NotesPanel
+          state={state}
+          onDrill={(lesson) => update((s) => startDrill(closeNotes(s), lesson, rand))}
+          onPractice={(format) => update((s) => startPractice(closeNotes(s), format, rand))}
+          onMemo={(key, text) => update((s) => setNoteMemo(s, key, text))}
+          onClose={() => update(closeNotes)}
         />
       );
       break;
@@ -652,7 +670,8 @@ export default function GameApp() {
       panel = (
         <DrillPanel
           drill={p.drill}
-          accounts={unlockedAccounts(state)}
+          // 模試と同じく、その問題の科目とまちがえやすい科目も選べるようにする（口座ごとの預金など、店の科目カードにない科目も）
+          accounts={[...unlockedAccounts(state), ...(p.drill.questions[p.drill.index] ? accountChoices(p.drill.questions[p.drill.index]) : [])]}
           onCheck={(entry) => {
             const next = checkDrill(state, entry);
             if (next.phase.kind === "drill") play(next.phase.drill.results[next.phase.drill.index] ? "correct" : "wrong");

@@ -152,3 +152,12 @@ export function categoryHint(answer: Entry): string {
   };
   return `借方には「${describe(answer.debit)}」、貸方には「${describe(answer.credit)}」の科目が入るよ。`;
 }
+
+/** 仕訳の片側を文にする：「仕入 400,000・仮払消費税 40,000」 */
+export const sideText = (e: Entry, side: "debit" | "credit") => e[side].map((l) => `${l.account} ${fmt(l.amount)}`).join("・");
+
+/** 仕訳を1行の文にする：「（借）仕入 400,000・仮払消費税 40,000 ／（貸）買掛金 440,000」 */
+export const entryText = (e: Entry) => `（借）${sideText(e, "debit") || "（なし）"} ／（貸）${sideText(e, "credit") || "（なし）"}`;
+
+/** 仕訳に出てくる科目（重なりなし） */
+export const accountsOf = (e: Entry): AccountName[] => [...new Set([...e.debit, ...e.credit].map((l) => l.account))];

@@ -11,6 +11,7 @@ import {
   totalsTrialProblem,
   trialAfterProblem,
   worksheetProblem,
+  pettyCashBookProblem,
 } from "@/content/mockExam";
 import { TEMPLATES, purchaseTx } from "@/content/events";
 import { isLegacyTaxSplit, withSalesTax } from "@/content/salesTax";
@@ -422,7 +423,7 @@ describe("ギルドの帳簿相談", () => {
   it("正解しても店の帳簿（仕訳帳）には記入せず、正誤だけ記録する", () => {
     const rand = seededRand(3);
     const base = newGame("テスト商店", rand);
-    const built = TEMPLATES.guild.build({ state: base, rand, balance: () => 0, has: () => true, guided: false, topic: "fixedsale" })!;
+    const built = TEMPLATES.guild.build({ state: { ...base, lessonsDone: LESSONS.map((l) => l.id) }, rand, balance: () => 0, has: () => true, guided: false, topic: "fixedsale" })!;
     let s: GameState = {
       ...base,
       lessonsDone: [...base.lessonsDone, "fixedsale"],
@@ -455,5 +456,25 @@ describe("消費税のルールを変える前に記帳した、代金を分け�
     expect(isLegacyTaxSplit("商品24,000円を売り上げ、消費税2,400円を含めた代金のうち9,000円は現金で受け取り、残額は掛けとした。なお、消費税は税抜方式で処理する。", entry)).toBe(false);
     // 代金が1つなら答えは決まる
     expect(isLegacyTaxSplit(old, { debit: [{ account: "現金", amount: 26400 }], credit: entry.credit })).toBe(false);
+  });
+});
+
+describe("小口現金出納帳", () => {
+  it("内訳の合計は支払の合計と一致し、受入欄と支払欄の合計がそろう。補給額は使った分。配点は10点", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const p = pettyCashBookProblem(seededRand(seed));
+      expect(p.blanks.reduce((a, b) => a + b.points, 0)).toBe(10);
+      const value = (c: FillCell) => (typeof c === "string" ? parseAmount(c) : typeof p.blanks[c.blank].answer === "number" ? (p.blanks[c.blank].answer as number) : 0);
+      const rows = p.sheet[0].rows;
+      const sumRow = rows.find((r) => r[2] === "合計")!;
+      expect(sumRow.slice(4).reduce((a, c) => a + value(c), 0)).toBe(value(sumRow[3]));
+      // 週の締め切り（前週繰越〜受入・支払の合計の行）まで
+      const close = rows.findIndex((r, i) => i > rows.indexOf(sumRow) && r[1] === "" && r[2] === "");
+      const week = rows.slice(0, close);
+      expect(week.reduce((a, r) => a + value(r[0]), 0)).toBe(value(rows[close][0]));
+      expect(week.filter((r) => r !== sumRow).reduce((a, r) => a + value(r[3]), 0)).toBe(value(rows[close][3]));
+      const supply = p.steps!.at(-1)!.answer.debit[0].amount;
+      expect(supply).toBe(value(sumRow[3]));
+    }
   });
 });

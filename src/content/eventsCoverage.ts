@@ -4,8 +4,10 @@
 // 「商人ギルドの帳簿相談」として、店の帳簿には記入しない練習にする。
 
 import type { AccountName } from "@/engine/accounts";
+import { accountsOf } from "@/engine/journal";
 import type { Choice, LessonId, Transaction, Voucher } from "@/game/types";
 import { BANK_BY_LESSON } from "./examBank";
+import { LESSON_BY_ID } from "./lessons";
 import { type EventTemplate, adjustment, creditsOf, decline, interestOf, je, lastRecord, maturedCredit, n, needCash, payFrom, pct, pick, viaPhrase } from "./eventKit";
 import { reversal } from "./eventsClosing";
 import { lowestStockItem, orderQtys, purchaseTx } from "./events";
@@ -462,8 +464,10 @@ const guild: EventTemplate = {
   lesson: "basics",
   build: (ctx) => {
     const { topic } = ctx;
-    const pool = topic && BANK_BY_LESSON.get(topic);
-    if (!topic || !pool) return null;
+    // 店の科目カードで答えられる問題だけ（口座ごとの預金など、試験の問題でだけ使う科目の問題はドリル・模試で出す）
+    const owned = new Set(ctx.state.lessonsDone.flatMap((id) => LESSON_BY_ID[id].accounts));
+    const pool = topic && BANK_BY_LESSON.get(topic)?.filter((q) => accountsOf(q.answer).every((a) => owned.has(a)));
+    if (!topic || !pool?.length) return null;
     const q = pick(ctx.rand, pool);
     const tx: Transaction = {
       story: "商人ギルドに届いた、よその商会からの帳簿の相談。店の帳簿には記入しない。",

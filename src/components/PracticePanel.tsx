@@ -1,7 +1,7 @@
 "use client";
 
 import type { AccountName } from "@/engine/accounts";
-import type { Entry } from "@/engine/journal";
+import { type Entry, sideText } from "@/engine/journal";
 import { FORMAT_BY_ID } from "@/content/examFormats";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -30,7 +30,6 @@ function Stage({ children }: { children: React.ReactNode }) {
   return <p className="mb-3 rounded-lg border-l-4 border-gold bg-gold/10 p-2 text-sm">{children}</p>;
 }
 
-const sideText = (e: Entry, side: "debit" | "credit") => e[side].map((l) => `${l.account} ${fmt(l.amount)}`).join("・");
 
 /**
  * 答案を埋めるときに見る下書き（本番の計算用紙にあたる）。自分で書いた仕訳だけを出す。

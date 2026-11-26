@@ -1046,23 +1046,51 @@ function closingCase(rand: Rand): ClosingCase {
     );
     focus.add("当座借越");
   }
-  // 5. 売上原価（期末商品の棚卸）
+  // 5. 売上原価（期末商品の棚卸）。「仕入」の行で計算するか、「売上原価」の行（勘定）で計算するか
   const ending = 10000 * ri(rand, 15, 35);
-  items.push(`期末商品の棚卸高は${fmt(ending)}円である。売上原価は「仕入」の行で計算すること。`);
-  post(
-    entry([["仕入", d.繰越商品]], [["繰越商品", d.繰越商品]]),
-    `試算表の繰越商品${fmt(d.繰越商品)}円は期首の在庫。売れた分の原価に含めるため、仕入に足す（しーくり）。`,
-    `問題文の${fmt(ending)}円は「期末」の在庫で、①の金額ではない。期首の在庫は問題文に書かれていないので、試算表の繰越商品${fmt(d.繰越商品)}円を使う（決算整理前の繰越商品は、前期末に繰り越した在庫＝期首の在庫のまま）。`,
-    "（この整理事項は仕訳が2本いる。ここは1本目：期首の在庫の分）",
-    "①",
-  );
-  post(
-    entry([["繰越商品", ending]], [["仕入", ending]]),
-    `売れ残った期末の在庫${fmt(ending)}円を仕入から引き、繰越商品にする（くりしー）。売上原価 = ${fmt(d.仕入)} + ${fmt(d.繰越商品)} − ${fmt(ending)} = ${fmt(d.仕入 + d.繰越商品 - ending)}円。`,
-    `試算表の仕入${fmt(d.仕入)}円は「当期に仕入れた分」で、売上原価ではない。①で期首の在庫を足し、②で期末の在庫を引いて、はじめて仕入の行が売上原価${fmt(d.仕入 + d.繰越商品 - ending)}円になる。貸借対照表の商品は、期末の${fmt(ending)}円。`,
-    "（2本目：期末の在庫の分）",
-    "②",
-  );
+  const cogs = d.仕入 + d.繰越商品 - ending;
+  const viaCogsAccount = rand() < 0.3;
+  items.push(`期末商品の棚卸高は${fmt(ending)}円である。売上原価は「${viaCogsAccount ? "売上原価" : "仕入"}」の行で計算すること。`);
+  if (viaCogsAccount) {
+    const viaCogs = `売上原価の行で計算するときは、期首の在庫・当期の仕入を売上原価に集め、期末の在庫を売上原価から引く（3本）。`;
+    post(
+      entry([["売上原価", d.繰越商品]], [["繰越商品", d.繰越商品]]),
+      `試算表の繰越商品${fmt(d.繰越商品)}円は期首の在庫。売れた分の原価に含めるため、売上原価に振り替える。`,
+      `${viaCogs}「仕入」の行で計算するときの「しーくり」と取り違えて、借方を仕入にしない。期首の在庫は問題文ではなく試算表の繰越商品${fmt(d.繰越商品)}円。`,
+      "（この整理事項は仕訳が3本いる。ここは1本目：期首の在庫の分）",
+      "①",
+    );
+    post(
+      entry([["売上原価", d.仕入]], [["仕入", d.仕入]]),
+      `当期に仕入れた${fmt(d.仕入)}円の全額を、仕入から売上原価に振り替える。仕入の行はゼロになる。`,
+      `${viaCogs}この2本目を忘れやすい。仕入の${fmt(d.仕入)}円を売上原価に移さないと、損益計算書に仕入と売上原価が両方残ってしまう。`,
+      "（2本目：当期の仕入の分）",
+      "②",
+    );
+    post(
+      entry([["繰越商品", ending]], [["売上原価", ending]]),
+      `売れ残った期末の在庫${fmt(ending)}円を売上原価から引き、繰越商品にする。売上原価 = ${fmt(d.繰越商品)} + ${fmt(d.仕入)} − ${fmt(ending)} = ${fmt(cogs)}円。`,
+      `期末の在庫は、仕入ではなく売上原価から引く。精算表や決算整理後残高試算表では、仕入の行はゼロ、売上原価の行が${fmt(cogs)}円になる。貸借対照表の商品は、期末の${fmt(ending)}円。`,
+      "（3本目：期末の在庫の分）",
+      "③",
+    );
+    focus.add("売上原価");
+  } else {
+    post(
+      entry([["仕入", d.繰越商品]], [["繰越商品", d.繰越商品]]),
+      `試算表の繰越商品${fmt(d.繰越商品)}円は期首の在庫。売れた分の原価に含めるため、仕入に足す（しーくり）。`,
+      `問題文の${fmt(ending)}円は「期末」の在庫で、①の金額ではない。期首の在庫は問題文に書かれていないので、試算表の繰越商品${fmt(d.繰越商品)}円を使う（決算整理前の繰越商品は、前期末に繰り越した在庫＝期首の在庫のまま）。`,
+      "（この整理事項は仕訳が2本いる。ここは1本目：期首の在庫の分）",
+      "①",
+    );
+    post(
+      entry([["繰越商品", ending]], [["仕入", ending]]),
+      `売れ残った期末の在庫${fmt(ending)}円を仕入から引き、繰越商品にする（くりしー）。売上原価 = ${fmt(d.仕入)} + ${fmt(d.繰越商品)} − ${fmt(ending)} = ${fmt(cogs)}円。`,
+      `試算表の仕入${fmt(d.仕入)}円は「当期に仕入れた分」で、売上原価ではない。①で期首の在庫を足し、②で期末の在庫を引いて、はじめて仕入の行が売上原価${fmt(cogs)}円になる。貸借対照表の商品は、期末の${fmt(ending)}円。`,
+      "（2本目：期末の在庫の分）",
+      "②",
+    );
+  }
   // 6. 貸倒引当金（差額補充法）
   const rate = pick(rand, [2, 3]);
   const allowance = ((notesHeld + receivableEnd) * rate) / 100;
@@ -2023,6 +2051,114 @@ export function receivableLedgerProblem(rand: Rand): FillProblem {
         answer: flow("普通預金", "売掛金", collectA),
         note: `貸方に「入金」と書く。残高は ${fmt(debitTotal)} − ${fmt(returnA)} − ${fmt(collectA)} = ${fmt(closing)}円で、これを「次月繰越」として貸方に書いて締め切る。`,
         trap: `次月繰越は、残高（借方）と反対の貸方に書く。そうすると借方合計（前月繰越＋売上）と貸方合計（返品＋入金＋次月繰越）がどちらも${fmt(debitTotal)}円でそろう。`,
+      },
+    ],
+  };
+}
+
+// ───────── 第2問(1) 小口現金出納帳 ─────────
+
+const PETTY_KINDS = ["通信費", "旅費交通費", "消耗品費", "雑費"] as const;
+const PETTY_ITEMS: Record<(typeof PETTY_KINDS)[number], string[]> = {
+  通信費: ["郵便切手代", "はがき代"],
+  旅費交通費: ["タクシー代", "電車賃", "バス回数券代"],
+  消耗品費: ["コピー用紙代", "ボールペン代", "文房具代"],
+  雑費: ["お茶菓子代", "新聞代"],
+};
+
+/** 定額資金前渡法（インプレスト・システム）の小口現金出納帳。週末に報告を受け、補給は週末（ただちに）か週明け */
+export function pettyCashBookProblem(rand: Rand): FillProblem {
+  const imprest = pick(rand, [30000, 40000, 50000]);
+  // 4つの費目が少なくとも1回ずつ出るようにし、1つだけ2回目を足す
+  const kinds = shuffle([...PETTY_KINDS, pick(rand, [...PETTY_KINDS])], rand);
+  const pays = kinds
+    .map((kind, i) => ({ kind, day: Math.min(1 + i, 5), what: pick(rand, PETTY_ITEMS[kind]), amount: 100 * ri(rand, 8, 50) }))
+    .sort((a, b) => a.day - b.day);
+  const total = sumAmounts(pays);
+  const byKind = PETTY_KINDS.map((k) => sumAmounts(pays.filter((p) => p.kind === k)));
+  const atWeekend = rand() < 0.5;
+  const b = blanks();
+  const empty = ["", "", "", ""];
+  // 空欄の番号は作った順なので、使う場所で作る
+  const carry = () => b.select("次週繰越", ["次週繰越", "前週繰越", "本日補給", "合計"], "週の終わりの残高は「次週繰越」として支払欄に書き、受入欄と支払欄の合計をそろえる。");
+  const rows: FillCell[][] = [
+    [fmt(imprest), "6/1", "前週繰越", "", ...empty],
+    ...pays.map((p): FillCell[] => ["", `6/${p.day}`, p.what, fmt(p.amount), ...empty]),
+    [
+      "",
+      "",
+      "合計",
+      b.amount(total, undefined, `今週の支払いの合計：${pays.map((p) => fmt(p.amount)).join(" + ")} = ${fmt(total)}円。`),
+      ...byKind.map((amount, i) =>
+        b.amount(
+          amount,
+          undefined,
+          withTrap(
+            `${PETTY_KINDS[i]}にあたる支払い（${pays
+              .filter((p) => p.kind === PETTY_KINDS[i])
+              .map((p) => p.what)
+              .join("・")}）の合計で${fmt(amount)}円。`,
+            i === 0 && "切手・はがきは通信費、タクシー・電車は旅費交通費、文房具・用紙は消耗品費、お茶菓子・新聞は雑費。内訳の合計は、支払欄の合計と一致する。",
+          ),
+        ),
+      ),
+    ],
+  ];
+  const kindText = PETTY_KINDS.map((k, i) => `${k} ${fmt(byKind[i])}`).join("・");
+  if (atWeekend) {
+    rows.push(
+      [
+        b.amount(total, undefined, withTrap(`使った分と同じ${fmt(total)}円を補給する（定額資金前渡法）。`, `補給額は定額の${fmt(imprest)}円ではなく、今週使った${fmt(total)}円。補給すると、手元はちょうど${fmt(imprest)}円に戻る。`)),
+        "6/5",
+        "本日補給",
+        "",
+        ...empty,
+      ],
+      ["", "〃", carry(), b.amount(imprest, undefined, `補給したので、残高は定額の${fmt(imprest)}円に戻っている。`), ...empty],
+      [
+        b.amount(imprest + total, undefined, `前週繰越${fmt(imprest)} ＋ 本日補給${fmt(total)} = ${fmt(imprest + total)}円。`),
+        "",
+        "",
+        b.amount(total + imprest, undefined, `支払の合計${fmt(total)} ＋ 次週繰越${fmt(imprest)} = ${fmt(total + imprest)}円。受入欄の合計と一致する。`),
+        ...empty,
+      ],
+    );
+  } else {
+    const left = imprest - total;
+    rows.push(
+      ["", "6/5", carry(), b.amount(left, undefined, withTrap(`補給は週明けなので、残高は定額${fmt(imprest)} − 支払${fmt(total)} = ${fmt(left)}円。`, `まだ補給していないので、次週繰越は定額の${fmt(imprest)}円ではない。`)), ...empty],
+      [fmt(imprest), "", "", b.amount(imprest, undefined, `支払の合計${fmt(total)} ＋ 次週繰越${fmt(left)} = ${fmt(imprest)}円。受入欄の合計（前週繰越）と一致する。`), ...empty],
+      [b.amount(left, undefined, "先週の次週繰越が、今週の前週繰越になる。"), "6/8", "前週繰越", "", ...empty],
+      [b.amount(total, undefined, withTrap(`週明けに、先週使った分と同じ${fmt(total)}円を補給する。`, `補給額は定額の${fmt(imprest)}円ではなく、先週使った${fmt(total)}円。補給すると${fmt(left)} ＋ ${fmt(total)} = ${fmt(imprest)}円に戻る。`)), "〃", "本日補給", "", ...empty],
+    );
+  }
+  const report = entry(
+    PETTY_KINDS.map((k, i): [AccountName, number] => [k, byKind[i]]),
+    [["小口現金", total]],
+  );
+  return {
+    title: "第2問(1) 小口現金出納帳",
+    short: "第2問(1)",
+    lesson: "subbooks",
+    lead: [
+      `当社は定額資金前渡法（インプレスト・システム）を採用しており、小口現金係に毎週月曜日の時点で${fmt(imprest)}円を渡している。小口現金係は、週末に1週間の支払いを報告している。`,
+      atWeekend ? "補給は、週末（金曜日）の報告を受けて、ただちに小切手を振り出して行っている。" : "補給は、報告を受けた翌週の月曜日（6月8日）に、小切手を振り出して行っている。",
+      "次の小口現金出納帳の空欄を埋めなさい。内訳欄は「合計」の行だけ記入すればよい。",
+    ],
+    sheet: [{ title: "小口現金出納帳", head: ["受入", "日付", "摘要", "支払", ...PETTY_KINDS], rows }],
+    blanks: b.score(10),
+    steps: [
+      {
+        text: "6月5日（金）：小口現金係から、1週間の支払いの報告を受けた。",
+        answer: report,
+        note: `費目ごとに集めて計上し、使った合計${fmt(total)}円だけ小口現金を減らす（${kindText}）。`,
+        trap: "報告を受けた時点で費用を計上する。小口現金係が払ったときではない。費目の振り分けが、出納帳の内訳欄の合計になる。",
+      },
+      {
+        text: atWeekend ? "6月5日（金）：報告を受け、ただちに小切手を振り出して補給した。" : "6月8日（月）：先週の報告にもとづき、小切手を振り出して補給した。",
+        answer: flow("小口現金", "当座預金", total),
+        note: `使った分と同じ${fmt(total)}円を補給する。`,
+        trap: `補給額は定額${fmt(imprest)}円ではなく使った${fmt(total)}円。小切手を振り出したので、減るのは当座預金。`,
       },
     ],
   };

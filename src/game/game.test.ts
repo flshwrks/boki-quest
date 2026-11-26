@@ -338,7 +338,7 @@ describe("審査の問題", () => {
       const learned = new Set(
         Object.values(LESSON_BY_ID)
           .filter((l) => l.level <= level)
-          .flatMap((l) => l.accounts),
+          .flatMap((l) => [...l.accounts, ...(l.examAccounts ?? [])]),
       );
       for (const l of [...q.answer.debit, ...q.answer.credit]) expect(learned.has(l.account), `${q.text} → ${l.account}`).toBe(true);
     }

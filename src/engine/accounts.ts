@@ -19,6 +19,11 @@ export const ACCOUNTS = {
   小口現金: "asset",
   当座預金: "asset",
   普通預金: "asset",
+  // 口座ごとに勘定を分けるとき（試験で口座名がついていたら、その名前のまま使う）
+  普通預金A銀行: "asset",
+  普通預金B銀行: "asset",
+  当座預金A銀行: "asset",
+  当座預金B銀行: "asset",
   定期預金: "asset",
   受取手形: "asset",
   電子記録債権: "asset",
@@ -83,6 +88,8 @@ export const ACCOUNTS = {
   償却債権取立益: "revenue",
   固定資産売却益: "revenue",
   仕入: "expense",
+  // 売上原価を「売上原価」勘定で計算するときの集合勘定（店の決算は仕入勘定で計算する）
+  売上原価: "expense",
   発送費: "expense",
   消耗品費: "expense",
   修繕費: "expense",

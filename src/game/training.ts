@@ -2,12 +2,12 @@
 
 import { memoryOf, retention } from "./memory";
 import { type Entry, sameEntry } from "@/engine/journal";
-import { parseAmount } from "@/engine/format";
+import { fmt, parseAmount } from "@/engine/format";
 import { BANK_BY_LESSON, EXAM_BANK, EXAM_WEIGHT } from "@/content/examBank";
 import { LESSONS } from "@/content/lessons";
 import { pick } from "@/content/eventKit";
 import { EXAM_FORMATS, EXAM_PARTS, FORMAT_BY_ID } from "@/content/examFormats";
-import { type Mastery, advance, gradeQuestions, lessonOfTemplate, logPractice, logPractices, pickQuestions , masteryOf } from "./logic";
+import { type Mastery, advance, examMistake, gradeQuestions, lessonOfTemplate, logPractice, logPractices, noteMistakes, pickQuestions, masteryOf } from "./logic";
 
 export { type Mastery, masteryOf };
 import { type Rand, shuffle } from "./random";
@@ -17,6 +17,7 @@ import type {
   FillAnswer,
   FillBlank,
   FillCell,
+  FillMistake,
   FillProblem,
   GameState,
   LessonId,
@@ -71,7 +72,7 @@ export function weakLessons(state: GameState, mastery = masteryOf(state), memory
 const BANK_BY_TEXT = new Map(EXAM_BANK.map((q) => [q.text, q]));
 
 /** まだ克服していないミスを、問題の形にする（審査の問題は問題集から、店の取引は記帳した仕訳から） */
-function mistakeQuestion(state: GameState, m: Mistake): ExamQuestion | undefined {
+export function mistakeQuestion(state: GameState, m: Mistake): ExamQuestion | undefined {
   // 審査やギルドの帳簿相談で出た問題は、問題集にそのまま載っている
   const banked = BANK_BY_TEXT.get(m.exam);
   if (banked) return banked;
@@ -120,7 +121,8 @@ export function checkDrill(state: GameState, answer: Entry): GameState {
   const q = d.questions[d.index];
   const ok = sameEntry(answer, q.answer);
   const logged = logPractice(state, q.lesson, ok);
-  const mistakes = ok ? state.mistakes.map((m) => (m.exam === q.text ? { ...m, resolved: true } : m)) : state.mistakes;
+  // 正解なら同じ問題のミスを克服済みに、間違えたら自分の答えとともに記録する（振り返りノートで回数を数える）
+  const mistakes = noteMistakes(state.mistakes, new Set(ok ? [q.text] : []), ok ? [] : [examMistake(state.day, q, answer)]);
   const results = d.results.map((r, i) => (i === d.index ? ok : r));
   return { ...logged, mistakes, phase: { kind: "drill", drill: { ...d, results, answer } } };
 }
@@ -228,10 +230,11 @@ export function gradeMock(state: GameState): GameState {
   const { graded: questions, state: next } = gradeQuestions(state, m.questions, m.answers);
   const fills = m.problems.map((p, i) => p.blanks.map((b, j) => fillCorrect(b, m.fills[i][j])));
   const graded: MockSession = { ...m, graded: { questions, fills } };
+  const noted = m.problems.reduce((s, p, i) => recordFills(s, p, fills[i], m.fills[i]), next);
   const parts = mockParts(graded);
   // 第2問・第3問は、7割以上とれたら「できた」と記録する
   const logged = logPractices(
-    next,
+    noted,
     m.problems.map((p, i) => ({ lesson: p.lesson, ok: problemPassed(p, fills[i]) })),
   );
   return {
@@ -305,7 +308,8 @@ export const checkGuide = (state: GameState, value: FillAnswer) =>
     if (i === undefined || p.results) return p;
     const blank = p.problem.blanks[i];
     const ok = fillCorrect(blank, value);
-    return { ...p, fills: setAt(p.fills, i, ok ? value : answerValue(blank)), checks: setAt(p.checks!, i, ok) };
+    const tried = ok ? p.tried : setAt(p.tried ?? p.problem.blanks.map(() => null), i, value);
+    return { ...p, fills: setAt(p.fills, i, ok ? value : answerValue(blank)), checks: setAt(p.checks!, i, ok), tried };
   });
 
 /** ガイドつき・なしを切り替える。切り替えたら答案は書き直し */
@@ -339,7 +343,9 @@ export function gradePractice(state: GameState): GameState {
   const p = state.phase.practice;
   // ガイドつきなら、1欄ずつ答え合わせしたときの正誤で採点する（間違えた欄は正解が書き込まれているため）
   const results = p.checks ? p.checks.map((c) => c === true) : p.problem.blanks.map((b, i) => fillCorrect(b, p.fills[i]));
-  const logged = logPractice(state, p.problem.lesson, problemPassed(p.problem, results));
+  // ガイドつきで間違えた欄は正解で上書きされているので、最初に書いた答えを残しておいたもの（tried）を使う
+  const given = p.problem.blanks.map((_, i) => p.tried?.[i] ?? p.fills[i]);
+  const logged = logPractice(recordFills(state, { ...p.problem, format: p.format }, results, given), p.problem.lesson, problemPassed(p.problem, results));
   const record = { format: p.format, day: state.day, score: problemScore(p.problem, results), full: problemScore(p.problem), guided: !!p.checks };
   return { ...logged, practiceLog: [...logged.practiceLog, record], phase: { kind: "practice", practice: { ...p, results } } };
 }
@@ -374,4 +380,57 @@ export function quitTraining(state: GameState): GameState {
   const p = state.phase;
   const inTraining = p.kind === "drill" || p.kind === "mock" || p.kind === "practice" || (p.kind === "lesson" && p.returnTo === "training");
   return inTraining ? { ...state, phase: { kind: "training" } } : state;
+}
+
+// ───────── 振り返りノート ─────────
+
+/** 空欄の答え・自分の答えを文にする */
+export function fillText(v: FillAnswer | FillBlank["answer"]): string {
+  if (v === null) return "";
+  if (Array.isArray(v)) return v.join("・");
+  return typeof v === "number" ? fmt(v) : v.trim();
+}
+
+/** 空欄の行にある取引の文など、場所の名前だけではわからない手がかり（16文字をこえる言葉） */
+function blankContext(problem: FillProblem, blank: number): string | undefined {
+  for (const t of problem.sheet)
+    for (const row of t.rows)
+      if (row.some((c) => typeof c !== "string" && c.blank === blank))
+        return row.find((c): c is string => typeof c === "string" && c.length > 16);
+  return undefined;
+}
+
+/** 数字は毎回変わるので、数字・日付を除いた場所でまとめる */
+const fillKey = (format: string, place: string) => `${format}|${place.replace(/[0-9０-９,，/／]+/g, "")}`;
+
+/**
+ * 採点した空欄を振り返りノートに記録する。同じ場所の間違いは1件にまとめ（回数を数え、内容は最新の回にする）、
+ * 正解した場所の前の間違いは克服済みにする
+ */
+export function recordFills(state: GameState, problem: FillProblem, results: boolean[], given: FillAnswer[]): GameState {
+  const format = problem.format ?? problem.title;
+  const byKey = new Map(state.fillMistakes.map((m) => [m.key, m]));
+  problem.blanks.forEach((b, i) => {
+    const label = blankLabel(problem, i);
+    const context = blankContext(problem, i);
+    const key = fillKey(format, context ?? label);
+    const before = byKey.get(key);
+    if (results[i]) {
+      if (before && !before.resolved) byKey.set(key, { ...before, resolved: true });
+      return;
+    }
+    const answer = fillText(b.answer);
+    byKey.set(key, { day: state.day, misses: (before?.misses ?? 0) + 1, format, key, label, ...(context && { context }), answer, given: fillText(given[i] ?? null), why: b.why ?? "" });
+  });
+  return { ...state, fillMistakes: [...byKey.values()] };
+}
+
+/** 試験対策の画面から振り返りノートを開く／閉じる */
+export const openNotes = (state: GameState): GameState => (state.phase.kind === "training" ? { ...state, phase: { kind: "notes" } } : state);
+export const closeNotes = (state: GameState): GameState => (state.phase.kind === "notes" ? { ...state, phase: { kind: "training" } } : state);
+
+/** 振り返りノートの自分のメモ。空にしたら消す */
+export function setNoteMemo(state: GameState, key: string, text: string): GameState {
+  const { [key]: _, ...rest } = state.noteMemos;
+  return { ...state, noteMemos: text.trim() ? { ...rest, [key]: text } : rest };
 }

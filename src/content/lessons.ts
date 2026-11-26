@@ -23,6 +23,8 @@ export interface Lesson {
   opening?: boolean;
   /** 講義の後に手に入る勘定科目カード */
   accounts: AccountName[];
+  /** 試験の問題でだけ使う科目（口座ごとの預金など）。店の科目カードにはしない */
+  examAccounts?: AccountName[];
   pages: LessonPage[];
   /** 講義の直後に出る練習取引（イベントテンプレートID） */
   practice: string[];
@@ -1005,6 +1007,7 @@ export const LESSONS: Lesson[] = [
     level: 4,
     title: "定期預金と当座借越",
     accounts: ["定期預金", "当座借越"],
+    examAccounts: ["普通預金A銀行", "普通預金B銀行", "当座預金A銀行", "当座預金B銀行"],
     practice: ["time-deposit"],
     pages: [
       {
@@ -1248,6 +1251,7 @@ export const LESSONS: Lesson[] = [
       "決算：1年分の帳簿を整理し、損益と財産を確定させる",
       "売上原価 ＝ 期首商品 ＋ 当期仕入 − 期末商品（仕入勘定で計算）",
       "しいくり（仕入／繰越商品：期首）・くりしい（繰越商品／仕入：期末）",
+      "「売上原価の行（勘定）で計算する」と指示されたら3本：（借）売上原価／（貸）繰越商品（期首）、（借）売上原価／（貸）仕入（当期の仕入の全額）、（借）繰越商品／（貸）売上原価（期末）",
     ],
     tips: ["損益計算書では、仕入勘定で計算した金額を「売上原価」と表示するのじゃ。"],
   },

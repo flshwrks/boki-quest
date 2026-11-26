@@ -5,19 +5,21 @@ import { type Entry, isEmptyEntry } from "@/engine/journal";
 import { EXAM_PASS } from "@/game/logic";
 import { accountChoices } from "@/content/examChoices";
 import { FORMAT_BY_ID } from "@/content/examFormats";
-import { MOCK_QUESTIONS, blankLabel, blankOrder, mockFullParts, mockParts, mockScore, problemScore } from "@/game/training";
+import { MOCK_QUESTIONS, blankLabel, fillText, blankOrder, mockFullParts, mockParts, mockScore, problemScore } from "@/game/training";
 import type { FillAnswer, FillBlank, FillCell, FillProblem, FillTable, MockSession } from "@/game/types";
 import { Calculator, useCalcResults } from "./Calculator";
 import { CbtEntryForm } from "./CbtEntryForm";
 import { CbtFooter, CbtFrame, Countdown, ExamReview, QuestionNav } from "./ExamPanel";
 import { MethodCard } from "./MethodCard";
+import { CopyButton } from "./NotesPanel";
+import { mockReportText } from "@/game/notes";
 import { QuestionText } from "./Question";
 import { Why } from "./Why";
 import { Btn, Paper, Portrait, QuitButton, Win, fmt } from "./ui";
 
 export const filled = (v: FillAnswer) => (Array.isArray(v) ? v.length > 0 : !!v && v.trim() !== "");
 
-export const answerText = (b: FillBlank) => (Array.isArray(b.answer) ? b.answer.join("・") : typeof b.answer === "number" ? fmt(b.answer) : b.answer);
+export const answerText = (b: FillBlank) => fillText(b.answer);
 
 /** 空欄ひとつ。採点後は自分の答えと正誤、間違いなら正解を出す */
 export function Blank({
@@ -315,7 +317,11 @@ function Result({ mock, onFinish }: { mock: MockSession; onFinish: () => void })
           </details>
         );
       })}
-      <Btn onClick={onFinish}>試験対策にもどる</Btn>
+      <div className="mt-3 flex flex-wrap items-start gap-2">
+        <Btn onClick={onFinish}>試験対策にもどる</Btn>
+        <CopyButton label="この回の結果をコピー" text={() => mockReportText(mock)} />
+      </div>
+      <p className="mt-2 text-xs text-dim">間違えた問題と空欄は、試験対策の「振り返りノート」にポイントといっしょにたまっている。</p>
     </Win>
   );
 }
