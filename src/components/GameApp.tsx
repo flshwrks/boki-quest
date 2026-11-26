@@ -670,8 +670,8 @@ export default function GameApp() {
       panel = (
         <DrillPanel
           drill={p.drill}
-          // 模試と同じく、その問題の科目とまちがえやすい科目も選べるようにする（口座ごとの預金など、店の科目カードにない科目も）
-          accounts={[...unlockedAccounts(state), ...(p.drill.questions[p.drill.index] ? accountChoices(p.drill.questions[p.drill.index]) : [])]}
+          // 模試と同じく、その問題の科目と、まちがえやすい科目・ダミーをあわせて8つ前後に絞る
+          accounts={p.drill.questions[p.drill.index] ? accountChoices(p.drill.questions[p.drill.index]) : []}
           onCheck={(entry) => {
             const next = checkDrill(state, entry);
             if (next.phase.kind === "drill") play(next.phase.drill.results[next.phase.drill.index] ? "correct" : "wrong");
