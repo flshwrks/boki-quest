@@ -15,15 +15,16 @@ import { Trap } from "./Why";
 import { Btn, Portrait, Win } from "./ui";
 
 
-const mmss = (ms: number) => {
+export const mmss = (ms: number) => {
   const s = Math.ceil(ms / 1000);
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
 /** 残り時間。毎秒の描き直しはここだけで済ませ、時間切れになったら採点する */
-export function Countdown({ startedAt, minutes, onTimeUp }: { startedAt: number; minutes: number; onTimeUp: () => void }) {
+export function Countdown({ startedAt, minutes, usedMs = 0, onTimeUp }: { startedAt: number; minutes: number; usedMs?: number; onTimeUp: () => void }) {
   const [now, setNow] = useState(() => Date.now());
-  const left = Math.max(0, startedAt + minutes * 60000 - now);
+  // usedMs：一時停止する前までに使った時間
+  const left = Math.max(0, startedAt + minutes * 60000 - usedMs - now);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);

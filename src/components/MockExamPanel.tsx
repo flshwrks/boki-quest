@@ -5,11 +5,11 @@ import { type Entry, isEmptyEntry } from "@/engine/journal";
 import { EXAM_PASS } from "@/game/logic";
 import { accountChoices } from "@/content/examChoices";
 import { FORMAT_BY_ID } from "@/content/examFormats";
-import { MOCK_QUESTIONS, blankLabel, fillText, blankOrder, mockFullParts, mockParts, mockScore, problemScore } from "@/game/training";
+import { MOCK_QUESTIONS, blankLabel, fillText, blankOrder, mockFullParts, mockLeft, mockParts, mockScore, problemScore } from "@/game/training";
 import type { FillAnswer, FillBlank, FillCell, FillProblem, FillTable, MockSession } from "@/game/types";
 import { Calculator, useCalcResults } from "./Calculator";
 import { CbtEntryForm } from "./CbtEntryForm";
-import { CbtFooter, CbtFrame, Countdown, ExamReview, QuestionNav } from "./ExamPanel";
+import { CbtFooter, CbtFrame, Countdown, ExamReview, QuestionNav, mmss } from "./ExamPanel";
 import { MethodCard } from "./MethodCard";
 import { CopyButton } from "./NotesPanel";
 import { mockReportText } from "@/game/notes";
@@ -256,6 +256,31 @@ function Intro({ onBegin, onQuit }: { onBegin: () => void; onQuit: () => void })
   );
 }
 
+/** 一時停止中。タイマーは止まり、問題と答案は見えない */
+function Paused({ mock, onResume, onSuspend, onQuit }: { mock: MockSession; onResume: () => void; onSuspend: () => void; onQuit: () => void }) {
+  return (
+    <Win title="模擬試験（一時停止中）">
+      <div className="flex gap-3">
+        <Portrait id="hoho" size={64} className="shrink-0" />
+        <div className="text-sm">
+          <p>
+            タイマーは止まっておる。残り時間は <b className="tabular-nums">{mmss(mockLeft(mock, Date.now()))}</b> じゃ。
+          </p>
+          <p className="mt-1 text-dim">止めている間は問題が見えないようにしてある。ここまでの答えは残っているから、再開すれば続きから解ける。</p>
+          <p className="mt-1 text-dim">試験対策の画面に戻ったり、ゲームを閉じたりしても、あとで「模擬試験の続きから」で再開できるぞ。</p>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-4">
+        <Btn onClick={onResume}>再開する</Btn>
+        <Btn variant="ghost" onClick={onSuspend}>
+          試験対策にもどる（あとで続きから）
+        </Btn>
+        <QuitButton onQuit={onQuit} label="この回をやめる（採点しない）" />
+      </div>
+    </Win>
+  );
+}
+
 function Result({ mock, onFinish }: { mock: MockSession; onFinish: () => void }) {
   const score = mockScore(mock);
   const parts = mockParts(mock);
@@ -334,6 +359,9 @@ export function MockExamPanel({
   onFill,
   onGrade,
   onFinish,
+  onPause,
+  onResume,
+  onSuspend,
   onQuit,
 }: {
   mock: MockSession;
@@ -342,6 +370,11 @@ export function MockExamPanel({
   onFill: (problem: number, blank: number, value: FillAnswer) => void;
   onGrade: () => void;
   onFinish: () => void;
+  /** 一時停止する・再開する（時刻を渡す） */
+  onPause: (now: number) => void;
+  onResume: (now: number) => void;
+  /** 一時停止したまま試験対策に戻る（あとで続きから） */
+  onSuspend: (now: number) => void;
   /** 途中でやめる（採点も記録もしない） */
   onQuit: () => void;
 }) {
@@ -349,6 +382,7 @@ export function MockExamPanel({
   const [calc, addCalc] = useCalcResults();
   if (mock.graded) return <Result mock={mock} onFinish={onFinish} />;
   if (mock.startedAt === null) return <Intro onBegin={() => onBegin(Date.now())} onQuit={onQuit} />;
+  if (mock.paused) return <Paused mock={mock} onResume={() => onResume(Date.now())} onSuspend={() => onSuspend(Date.now())} onQuit={onQuit} />;
 
   const n = mock.questions.length;
   const pages = n + mock.problems.length;
@@ -364,7 +398,17 @@ export function MockExamPanel({
   const label = (i: number) => (i < n ? String(i + 1) : mock.problems[i - n].short);
 
   return (
-    <CbtFrame title="模擬試験" right={<Countdown startedAt={mock.startedAt} minutes={mock.minutes} onTimeUp={onGrade} />}>
+    <CbtFrame
+      title="模擬試験"
+      right={
+        <span className="inline-flex items-center gap-2">
+          <Countdown startedAt={mock.startedAt} minutes={mock.minutes} usedMs={mock.usedMs} onTimeUp={onGrade} />
+          <button type="button" className="rounded border border-[#8a93ad] px-2 text-xs" onClick={() => onPause(Date.now())}>
+            一時停止
+          </button>
+        </span>
+      }
+    >
       <QuestionNav count={pages} index={page} answered={answered} onSelect={setPage} label={label} />
       <div className="mb-1">
         <Calculator onResult={addCalc} />

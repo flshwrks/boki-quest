@@ -185,10 +185,15 @@ export function makeMock(state: GameState, rand: Rand): MockSession {
   };
 }
 
+/** 模擬試験を始める。一時停止して置いてある回があれば、その続きから（一時停止の画面で再開を待つ） */
 export function startMock(state: GameState, rand: Rand): GameState {
   if (state.phase.kind !== "training" || lessonsLeft(state).length > 0) return state;
+  if (state.pausedMock) return { ...state, pausedMock: null, phase: { kind: "mock", mock: state.pausedMock } };
   return { ...state, phase: { kind: "mock", mock: makeMock(state, rand) } };
 }
+
+/** 一時停止して置いてある模擬試験を捨てる（採点も記録もしない） */
+export const discardPausedMock = (state: GameState): GameState => (state.pausedMock ? { ...state, pausedMock: null } : state);
 
 function updateMock(state: GameState, f: (m: MockSession) => MockSession): GameState {
   if (state.phase.kind !== "mock" || state.phase.mock.graded) return state;
@@ -198,6 +203,24 @@ function updateMock(state: GameState, f: (m: MockSession) => MockSession): GameS
 const setAt = <T>(xs: T[], index: number, value: T) => xs.map((x, i) => (i === index ? value : x));
 
 export const beginMock = (state: GameState, now: number) => updateMock(state, (m) => (m.startedAt ? m : { ...m, startedAt: now }));
+
+/** 模擬試験の残り時間（ミリ秒）。一時停止中は止まっている */
+export const mockLeft = (m: MockSession, now: number) =>
+  m.minutes * 60000 - (m.usedMs ?? 0) - (m.startedAt !== null && !m.paused ? Math.max(0, now - m.startedAt) : 0);
+
+/** 一時停止する。それまでに使った時間を足し込み、タイマーを止める */
+export const pauseMock = (state: GameState, now: number) =>
+  updateMock(state, (m) => (m.startedAt === null || m.paused ? m : { ...m, usedMs: m.minutes * 60000 - mockLeft(m, now), paused: true }));
+
+/** 一時停止から再開する。ここから残り時間が減り始める */
+export const resumeMock = (state: GameState, now: number) => updateMock(state, (m) => (m.paused ? { ...m, startedAt: now, paused: false } : m));
+
+/** 一時停止して、試験対策の画面に戻る。答案と残り時間はそのまま置いておき、あとで続きから解ける */
+export function suspendMock(state: GameState, now: number): GameState {
+  const s = pauseMock(state, now);
+  if (s.phase.kind !== "mock" || !s.phase.mock.paused) return state;
+  return { ...s, pausedMock: s.phase.mock, phase: { kind: "training" } };
+}
 
 export const setMockAnswer = (state: GameState, index: number, answer: Entry) =>
   updateMock(state, (m) => ({ ...m, answers: setAt(m.answers, index, answer) }));

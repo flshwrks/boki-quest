@@ -24,6 +24,12 @@ import {
   setMockFill,
   startDrill,
   startMock,
+  beginMock,
+  pauseMock,
+  resumeMock,
+  suspendMock,
+  discardPausedMock,
+  mockLeft,
 } from "./training";
 import type { FillCell, FillProblem, FillTable, GameState } from "./types";
 
@@ -162,6 +168,35 @@ describe("苦手ドリル", () => {
 });
 
 describe("模擬試験", () => {
+  it("一時停止するとタイマーが止まり、試験対策に戻っても答えと残り時間を残したまま続きから解ける", () => {
+    const MIN = 60000;
+    let s = beginMock(startMock(trainingState(), seededRand(4)), 0);
+    if (s.phase.kind !== "mock") throw new Error("模試が始まらない");
+    const q = s.phase.mock.questions[0];
+    s = setMockAnswer(s, 0, q.answer);
+    // 10分たって一時停止 → 止めている間は減らない
+    s = pauseMock(s, 10 * MIN);
+    if (s.phase.kind !== "mock") throw new Error("模試が終わった");
+    expect(s.phase.mock.paused).toBe(true);
+    expect(mockLeft(s.phase.mock, 999 * MIN)).toBe(50 * MIN);
+    // 試験対策に戻って、あとで続きから（答えは残っている）
+    s = suspendMock(s, 30 * MIN);
+    expect(s.phase.kind).toBe("training");
+    expect(mockLeft(s.pausedMock!, 0)).toBe(50 * MIN);
+    s = startMock(s, seededRand(5));
+    if (s.phase.kind !== "mock") throw new Error("続きから始まらない");
+    expect(s.pausedMock).toBeNull();
+    expect(s.phase.mock.answers[0]).toEqual(q.answer);
+    // 再開してから5分で、残り45分
+    s = resumeMock(s, 100 * MIN);
+    if (s.phase.kind !== "mock") throw new Error("再開できない");
+    expect(mockLeft(s.phase.mock, 105 * MIN)).toBe(45 * MIN);
+    // 置いてある回は捨てることもできる
+    const dropped = discardPausedMock(suspendMock(s, 106 * MIN));
+    expect(dropped.pausedMock).toBeNull();
+    expect(startMock(dropped, seededRand(6)).phase).toMatchObject({ kind: "mock", mock: { startedAt: null } });
+  });
+
   it("すべて正解すれば100点（第1問45点・第2問20点・第3問35点）で、成績が残る", () => {
     let s = startMock(trainingState(), seededRand(4));
     if (s.phase.kind !== "mock") throw new Error("模試が始まらない");

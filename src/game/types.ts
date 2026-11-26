@@ -392,8 +392,13 @@ export interface MockSession {
   answers: (Entry | null)[];
   problems: FillProblem[];
   fills: FillAnswer[][];
+  /** 始めた（一時停止から再開した）時刻。まだ始めていなければ null */
   startedAt: number | null;
   minutes: number;
+  /** 一時停止する前までに使った時間（ミリ秒） */
+  usedMs?: number;
+  /** 一時停止中（タイマーが止まり、問題は見えない） */
+  paused?: boolean;
   /** 採点後に入る。第1問の各問、穴埋めの各空欄の正誤 */
   graded: { questions: boolean[]; fills: boolean[][] } | null;
 }
@@ -500,6 +505,8 @@ export interface GameState {
   practice: PracticeRecord[];
   /** 模擬試験の成績 */
   mocks: MockResult[];
+  /** 一時停止して試験対策に戻った模擬試験（あとで続きから解ける） */
+  pausedMock?: MockSession | null;
   /** 第2問・第3問の問題演習の成績 */
   practiceLog: PracticeResult[];
   /** 第2問・第3問で間違えた空欄（振り返りノート） */

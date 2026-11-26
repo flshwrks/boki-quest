@@ -65,6 +65,10 @@ import {
   closeNotes,
   setNoteMemo,
   startMock,
+  pauseMock,
+  resumeMock,
+  suspendMock,
+  discardPausedMock,
   startPractice,
   checkPracticeStep,
   nextPracticeStep,
@@ -418,6 +422,8 @@ export default function GameApp() {
 
   // ほかの端末で遊んで戻ってきたときも、クラウドを確かめる（開いたままのタブが古いまま進まないように）
   const onVisible = useEffectEvent(() => {
+    // 模擬試験の途中でほかのアプリやタブに移ったら、一時停止する（閉じたときも、戻ってきたときに続きから解ける）
+    if (document.visibilityState === "hidden") update((s) => pauseMock(s, Date.now()));
     if (document.visibilityState === "visible" && passcodeRef.current && !fork) void syncCloud();
   });
   useEffect(() => {
@@ -521,7 +527,8 @@ export default function GameApp() {
         fork={fork}
         onPick={pick}
         onConnect={connectCloud}
-        onContinue={() => saved && setState(saved.state)}
+        // 模擬試験の途中で閉じていたら、最後に保存した時刻で一時停止しておく（閉じている間に時間が減らないように）
+        onContinue={() => saved && setState(pauseMock(saved.state, saved.savedAt))}
         onNew={(name) => {
           clearGame();
           setState(newGame(name, rand));
@@ -649,6 +656,7 @@ export default function GameApp() {
           onClose={() => update(closeTraining)}
           onDrill={(lesson) => update((s) => startDrill(s, lesson, rand))}
           onMock={() => update((s) => startMock(s, rand))}
+          onDiscardMock={() => update(discardPausedMock)}
           onLesson={(lesson) => update((s) => startPrepLesson(s, lesson))}
           onPractice={(format) => update((s) => startPractice(s, format, rand))}
           onNotes={() => update(openNotes)}
@@ -696,6 +704,9 @@ export default function GameApp() {
             commit(graded);
           }}
           onFinish={() => update(finishMock)}
+          onPause={(now) => update((s) => pauseMock(s, now))}
+          onResume={(now) => update((s) => resumeMock(s, now))}
+          onSuspend={(now) => update((s) => suspendMock(s, now))}
           onQuit={() => update(quitTraining)}
         />
       );

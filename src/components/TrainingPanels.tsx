@@ -7,7 +7,8 @@ import { LESSONS, LESSON_BY_ID, PREP_LEVEL, type Lesson } from "@/content/lesson
 import { LEVELS } from "@/content/world";
 import { EXAM_PASS } from "@/game/logic";
 import { type Memory, memoryOf, retention } from "@/game/memory";
-import { DRILL_SIZE, LESSONS_WITH_QUESTIONS, type Mastery, formatProgress, lessonsLeft, masteryOf, weakLessons } from "@/game/training";
+import { DRILL_SIZE, LESSONS_WITH_QUESTIONS, type Mastery, formatProgress, lessonsLeft, masteryOf, mockLeft, weakLessons } from "@/game/training";
+import { mmss } from "./ExamPanel";
 import type { DrillSession, GameState, LessonId } from "@/game/types";
 import { fillNotes, journalNotes } from "@/game/notes";
 import { QuizCard } from "./Question";
@@ -58,6 +59,7 @@ export function TrainingHub({
   onClose,
   onDrill,
   onMock,
+  onDiscardMock,
   onLesson,
   onPractice,
   onNotes,
@@ -67,6 +69,8 @@ export function TrainingHub({
   onNotes: () => void;
   onDrill: (lesson: LessonId | null) => void;
   onMock: () => void;
+  /** 一時停止して置いてある模擬試験を捨てる */
+  onDiscardMock: () => void;
   onLesson: (lesson: LessonId) => void;
   onPractice: (format: string) => void;
 }) {
@@ -214,6 +218,11 @@ export function TrainingHub({
               .join("、")}
             {left.length > 3 ? " ほか" : ""}）
           </p>
+        ) : state.pausedMock ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Btn onClick={onMock}>模擬試験の続きから（残り {mmss(mockLeft(state.pausedMock, 0))}）</Btn>
+            <QuitButton onQuit={onDiscardMock} label="この回をやめる（採点しない）" />
+          </div>
         ) : (
           <Btn onClick={onMock}>模擬試験に挑戦する</Btn>
         )}
