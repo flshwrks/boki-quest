@@ -100,7 +100,7 @@ export function TrainingHub({
         <h3 className="mb-1 text-gold">苦手ドリル</h3>
         <p className="mb-2 text-xs text-dim">
           間違えた問題と、正答率の低い論点から{DRILL_SIZE}
-          問。本番と同じプルダウン形式で、1問ずつ答え合わせする。
+          問。模試と同じ本番レベルの問題で、本番と同じプルダウン形式。1問ずつ答え合わせする。
         </p>
         <Btn onClick={() => onDrill(null)} disabled={!state.lessonsDone.some((id) => LESSONS_WITH_QUESTIONS.has(id))}>
           おまかせドリル（{DRILL_SIZE}問）

@@ -145,6 +145,15 @@ describe("苦手ドリル", () => {
     expect(s.phase.kind).toBe("training");
   });
 
+  it("おまかせは、模試と同じ本番レベルの問題だけが出る（ミスがなくても）", () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = startDrill(trainingState(), null, seededRand(seed));
+      if (s.phase.kind !== "drill") throw new Error("ドリルが始まらない");
+      expect(s.phase.drill.questions).toHaveLength(DRILL_SIZE);
+      expect(s.phase.drill.questions.some((q) => q.basic)).toBe(false);
+    }
+  });
+
   it("論点を選ぶと、その論点の問題だけが出る", () => {
     const s = startDrill(trainingState(), "credit", seededRand(3));
     if (s.phase.kind !== "drill") throw new Error("ドリルが始まらない");

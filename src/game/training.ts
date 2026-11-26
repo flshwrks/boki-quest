@@ -96,12 +96,19 @@ export function drillQuestions(state: GameState, lesson: LessonId | null, rand: 
     if (!m.resolved) add(mistakeQuestion(state, m));
   }
   const targets = lesson ? [lesson] : weakLessons(state).slice(0, 4);
-  for (const q of shuffle(
+  const pool = shuffle(
     EXAM_BANK.filter((x) => targets.includes(x.lesson)),
     rand,
-  ))
-    add(q);
-  if (!lesson) for (const q of pickQuestions(state, DRILL_SIZE, rand, false)) add(q);
+  );
+  if (lesson) {
+    for (const q of pool) add(q);
+    return shuffle(out, rand);
+  }
+  // おまかせは模試と同じ本番レベルの問題（基本の問題は除く）で、足りなければ本番の出題傾向の重みで選ぶ。
+  // まだ本番レベルの問題がない段階だけ、基本の問題で埋める
+  for (const q of pool) if (!q.basic) add(q);
+  for (const q of mockQuestions(state, rand, DRILL_SIZE * 2)) add(q);
+  for (const q of pickQuestions(state, DRILL_SIZE, rand, false)) add(q);
   return shuffle(out, rand);
 }
 
