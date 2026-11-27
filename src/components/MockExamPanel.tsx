@@ -451,7 +451,7 @@ export function WrongBlanks({ problem, results }: { problem: FillProblem; result
       <ul className="space-y-1">
         {wrong.map((b) => (
           <li key={b} className="rounded border border-white/20 p-2">
-            <span className="text-gold">{blankLabel(problem, b)}</span>（正解：{answerText(problem.blanks[b])}）
+            <span className="text-gold">{blankLabel(problem, b)}</span>（正解：{answerText(problem.blanks[b])}）{problem.blanks[b].points === 0 && <span className="text-xs opacity-70">配点なし</span>}
             {problem.blanks[b].why && <Why text={problem.blanks[b].why} className="mt-1 text-xs" />}
           </li>
         ))}

@@ -323,7 +323,7 @@ export function startPractice(state: GameState, format: string, rand: Rand): Gam
   return { ...state, phase: { kind: "practice", practice } };
 }
 
-const isNumberCell = (c: FillCell) => typeof c === "string" && /^[△\d,]+$/.test(c);
+export const isNumberCell = (c: FillCell) => typeof c === "string" && /^[△\d,]+$/.test(c);
 
 /** 答案用紙の空欄を、表の上から下・左から右の順に並べる（ガイドで埋める順） */
 export function blankOrder(problem: FillProblem): number[] {

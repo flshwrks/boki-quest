@@ -4,6 +4,7 @@ import { EXAM_BANK } from "@/content/examBank";
 import { LESSONS, PREP_LEVEL } from "@/content/lessons";
 import {
   THEORY,
+  closingProblem,
   inventoryProblem,
   receivableLedgerProblem,
   slipsProblem,
@@ -18,7 +19,7 @@ import { isLegacyTaxSplit, withSalesTax } from "@/content/salesTax";
 import { advance, afterResult, choose, newGame, nextLesson, planDay, skipLesson, startOrder, startUpgrade, submitEntry, upgradePreview } from "./logic";
 import { seededRand } from "./random";
 import { rollRequests } from "./requests";
-import { makeMock, mockFullParts } from "./training";
+import { isNumberCell, makeMock, mockFullParts } from "./training";
 import type { FillCell, FillProblem, GameState } from "./types";
 
 /** 表のセルを、空欄なら正解の値で読む */
@@ -133,8 +134,15 @@ describe("模擬試験の追加形式", () => {
     for (let seed = 1; seed <= 200; seed++) {
       const m = makeMock(s, seededRand(seed));
       expect(mockFullParts(m)).toEqual([45, 20, 35]);
-      for (const p of m.problems) for (const b of p.blanks) expect(b.points, p.title).toBeGreaterThan(0);
     }
+  });
+
+  it("第3問の答案用紙は、本番どおり問題に書かれた金額（精算表の試算表欄）のほかは全部空欄", () => {
+    const given = (p: FillProblem, col: number) => p.title === "第3問 精算表" && (col === 1 || col === 2);
+    const filled = (p: FillProblem) =>
+      p.sheet.flatMap((t) => t.rows.flatMap((row) => row.flatMap((c, col) => (isNumberCell(c) && !given(p, col) ? [`${p.title} ${String(row[0])} ${col}列目`] : []))));
+    for (let seed = 1; seed <= 30; seed++)
+      for (const make of [closingProblem, trialAfterProblem, worksheetProblem, totalsTrialProblem]) expect(filled(make(seededRand(seed)))).toEqual([]);
   });
 });
 

@@ -27,33 +27,36 @@ const amt = (rand: Rand, unit: number) => (lo: number, hi: number) => unit * ri(
 /** 借方・貸方が1行ずつの仕訳 */
 const flow = (debit: AccountName, credit: AccountName, amount: number) => entry([[debit, amount]], [[credit, amount]]);
 
-/** 空欄を作りながら答案用紙を組み立てる。配点は最後に合計点から割り振る */
+/**
+ * 空欄を作りながら答案用紙を組み立てる。配点は最後に合計点から割り振る。
+ * scored が false の空欄は、本番の答案用紙と同じく自分で埋める欄だが、配点はない（0点）
+ */
 function blanks() {
-  const list: FillBlank[] = [];
-  const add = (b: Omit<FillBlank, "points">, prefix?: string): FillCell => {
-    list.push({ ...b, points: 0 });
+  const list: (FillBlank & { scored: boolean })[] = [];
+  const add = (b: Omit<FillBlank, "points">, prefix?: string, scored = true): FillCell => {
+    list.push({ ...b, points: 0, scored });
     return { blank: list.length - 1, prefix };
   };
+  /** 金額の空欄。scored が false なら配点なし */
+  const cell = (scored: boolean, answer: number, prefix?: string, why?: string) => add({ kind: "amount", answer, why }, prefix, scored);
   return {
-    list,
-    amount: (answer: number, prefix?: string, why?: string) => add({ kind: "amount", answer, why }, prefix),
+    cell,
+    amount: (answer: number, prefix?: string, why?: string) => cell(true, answer, prefix, why),
+    /** 表の合計の欄。scored を渡さなければ配点なし */
+    total: (x: number, scored = false) => cell(scored, x, undefined, `この列の金額をすべて足した合計${fmt(x)}円。借方と貸方の合計が一致することを確かめる。`),
     select: (answer: string, options: string[], why?: string) => add({ kind: "select", answer, options, why }),
     multi: (answer: string[], options: string[], why?: string) => add({ kind: "multi", answer, options, why }),
-    /** total 点をなるべく均等に割り振る（端数は前の空欄から1点ずつ）。空欄が total より多いと0点の空欄ができるので、作る側の誤り */
+    /** total 点を配点のある空欄になるべく均等に割り振る（端数は前の空欄から1点ずつ）。配点のある空欄が total より多いのは、作る側の誤り */
     score(total: number): FillBlank[] {
-      if (list.length > total) throw new Error(`空欄が${list.length}個あり、${total}点では1点ずつ配れない`);
-      const base = Math.floor(total / list.length);
-      const extra = total - base * list.length;
-      return list.map((b, i) => ({ ...b, points: base + (i < extra ? 1 : 0) }));
+      const n = list.filter((b) => b.scored).length;
+      if (n > total) throw new Error(`配点のある空欄が${n}個あり、${total}点では1点ずつ配れない`);
+      const base = Math.floor(total / n);
+      const extra = total % n;
+      let k = 0;
+      return list.map(({ scored, ...b }) => (scored ? { ...b, points: base + (k++ < extra ? 1 : 0) } : b));
     },
   };
 }
-
-/** focus の科目なら金額を空欄に、そうでなければ金額を書いたセル。why はその欄の求め方 */
-const focusCell =
-  (b: ReturnType<typeof blanks>, focus: Set<AccountName>, why?: (account: AccountName) => string) =>
-  (account: AccountName, amount: number): FillCell =>
-    focus.has(account) ? b.amount(amount, undefined, why?.(account)) : fmt(amount);
 
 const sideName = (side: Side) => (side === "debit" ? "借方" : "貸方");
 
@@ -1291,8 +1294,7 @@ export function closingProblem(rand: Rand): FillProblem {
     const contra = categoryOf(account) === "contra" ? "資産から差し引く形（△）で書く。" : "";
     return `${label !== account ? `表では「${label}」と表示する。` : ""}${contra}${adjusted(account)}`;
   };
-  const cell = (account: AccountName, amount: number, prefix?: string): FillCell =>
-    focus.has(account) ? b.amount(amount, prefix, shown(account)) : `${prefix ?? ""}${fmt(amount)}`;
+  const cell = (account: AccountName, amount: number, prefix?: string): FillCell => b.cell(focus.has(account), amount, prefix, shown(account));
   const revenue = sumAmounts(s.revenues);
   const expense = sumAmounts(s.expenses);
 
@@ -1338,7 +1340,7 @@ export function closingProblem(rand: Rand): FillProblem {
               `試算表の繰越利益剰余金${fmt(e.amount)}円 ＋ 当期純利益${fmt(s.netIncome)}円 = ${fmt(retainedEarnings(s))}円（当期のもうけが純資産に加わる）。`,
             ),
           ]
-        : [e.account, fmt(e.amount)],
+        : [e.account, cell(e.account, e.amount)],
     ),
   ];
   const bsTotal = sumAmounts(s.assets) - sumAmounts(s.contras);
@@ -1354,12 +1356,12 @@ export function closingProblem(rand: Rand): FillProblem {
       {
         title: "損益計算書",
         head: ["費用", "金額", "収益", "金額"],
-        rows: [...zip(left, right), ["", fmt(plTotal), "", fmt(plTotal)]],
+        rows: [...zip(left, right), ["", b.total(plTotal), "", b.total(plTotal)]],
       },
       {
         title: "貸借対照表",
         head: ["資産", "金額", "負債及び純資産", "金額"],
-        rows: [...zip(assets, claims), ["", fmt(bsTotal), "", fmt(bsTotal)]],
+        rows: [...zip(assets, claims), ["", b.total(bsTotal), "", b.total(bsTotal)]],
       },
     ],
     blanks: b.score(35),
@@ -1372,15 +1374,23 @@ function zip(left: FillCell[][], right: FillCell[][]): FillCell[][] {
   return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [...(left[i] ?? ["", ""]), ...(right[i] ?? ["", ""])]);
 }
 
-/** 残高試算表の表（借方・勘定科目・貸方）。cell を渡すと、金額を空欄にできる */
-function trialTable(title: string, entries: Entry[], cell?: (account: AccountName, amount: number) => FillCell): FillTable {
+/**
+ * 残高試算表の表（借方・勘定科目・貸方）。blank を渡すと、金額と合計をすべて空欄にする
+ * （配点は focus の科目だけ。本番の答案用紙と同じ）。why はその欄の求め方
+ */
+function trialTable(
+  title: string,
+  entries: Entry[],
+  blank?: { b: ReturnType<typeof blanks>; focus: Set<AccountName>; why: (account: AccountName) => string },
+): FillTable {
   const tb = trialBalance(entries);
-  const show = (a: AccountName, x: number): FillCell => (x ? (cell ? cell(a, x) : fmt(x)) : "");
+  const show = (a: AccountName, x: number): FillCell => (!x ? "" : blank ? blank.b.cell(blank.focus.has(a), x, undefined, blank.why(a)) : fmt(x));
   const total = trialBalanceTotals(tb).debit;
+  const sum = (): FillCell => (blank ? blank.b.total(total) : fmt(total));
   return {
     title,
     head: ["借方", "勘定科目", "貸方"],
-    rows: [...tb.map((r) => [show(r.account, r.debit), r.account, show(r.account, r.credit)]), [fmt(total), "合計", fmt(total)]],
+    rows: [...tb.map((r) => [show(r.account, r.debit), r.account, show(r.account, r.credit)]), [sum(), "合計", sum()]],
   };
 }
 
@@ -1388,7 +1398,7 @@ function trialTable(title: string, entries: Entry[], cell?: (account: AccountNam
 export function trialAfterProblem(rand: Rand): FillProblem {
   const { trial, items, adjustments, steps, focus } = closingCase(rand);
   const b = blanks();
-  const sheet = trialTable("決算整理後残高試算表", [trial, ...adjustments], focusCell(b, focus, adjustedWhy(trial, steps)));
+  const sheet = trialTable("決算整理後残高試算表", [trial, ...adjustments], { b, focus, why: adjustedWhy(trial, steps) });
   const st = statements([trial, ...adjustments]);
   const net = st.netIncome;
   return {
@@ -1737,7 +1747,7 @@ function totalsTable(
     head,
     rows: [
       ...inMasterOrder([...sums.keys()]).map((a) => [show(a, sums.get(a)!.debit, "debit"), a, show(a, sums.get(a)!.credit, "credit")]),
-      [b ? b.amount(total, undefined, `借方の金額をすべて足した合計${fmt(total)}円。貸方の合計と一致することを確かめる。`) : fmt(total), "合計", fmt(total)],
+      [b ? b.total(total, true) : fmt(total), "合計", fmt(total)],
     ],
   };
 }
@@ -1757,7 +1767,10 @@ const WORKSHEET_HEAD = [
 ];
 const WORKSHEET_POINTS = 35;
 
-/** 精算表を完成させる。決算整理で金額が変わる科目の、修正記入と損益計算書・貸借対照表の欄を空欄にする */
+/**
+ * 精算表を完成させる。本番と同じく、試算表欄より右はすべて空欄。
+ * 配点は、決算整理で金額が変わる科目の欄と当期純利益にだけつける
+ */
 export function worksheetProblem(rand: Rand): FillProblem {
   const { trial, items, adjustments, steps, focus } = closingCase(rand);
   const ws = worksheet([trial], adjustments);
@@ -1766,11 +1779,12 @@ export function worksheetProblem(rand: Rand): FillProblem {
   const rows = [...ws.rows.filter(inTrial), ...ws.rows.filter((r) => !inTrial(r))];
   const b = blanks();
   const nonzero = (p: Pair) => (p.debit ? 1 : 0) + (p.credit ? 1 : 0);
-  // 空欄は配点の数まで。最終の欄と当期純利益（2つ）を優先し、残りを修正記入に回す
+  // 配点のある欄は35まで。最終の欄と当期純利益（2つ）を優先し、残りを修正記入に回す
   const finals = rows.filter((r) => focus.has(r.account)).reduce((a, r) => a + nonzero(r.income) + nonzero(r.balance), 0);
   let adjRoom = WORKSHEET_POINTS - 2 - finals;
-  const pair = (p: Pair, blank: boolean, why?: (side: Side) => string): FillCell[] =>
-    (["debit", "credit"] as const).map((side) => (p[side] ? (blank ? b.amount(p[side], undefined, why?.(side)) : fmt(p[side])) : ""));
+  const pair = (p: Pair, scored: boolean, why: (side: Side) => string): FillCell[] =>
+    (["debit", "credit"] as const).map((side) => (p[side] ? b.cell(scored, p[side], undefined, why(side)) : ""));
+  const given = (p: Pair): FillCell[] => [p.debit ? fmt(p.debit) : "", p.credit ? fmt(p.credit) : ""];
   const adjusted = adjustedWhy(trial, steps);
   /** 修正記入欄：決算整理仕訳でその科目がその側に出てくる金額の合計 */
   const adjustWhy = (account: AccountName) => (side: Side) => {
@@ -1788,7 +1802,7 @@ export function worksheetProblem(rand: Rand): FillProblem {
     if (blankAdj) adjRoom -= nonzero(r.adjust);
     return [
       r.account,
-      ...pair(r.trial, false),
+      ...given(r.trial),
       ...pair(r.adjust, blankAdj, adjustWhy(r.account)),
       ...pair(r.income, f, finalWhy(r.account, true)),
       ...pair(r.balance, f, finalWhy(r.account, false)),
@@ -1814,7 +1828,7 @@ export function worksheetProblem(rand: Rand): FillProblem {
         rows: [
           ...body,
           ["当期純利益", "", "", "", "", ...pair(ws.netIncomeRow.income, true, netWhy), ...pair(ws.netIncomeRow.balance, true, netWhy)],
-          ["合計", ...[t.trial, t.adjust, t.income, t.balance].flatMap((p) => [fmt(p.debit), fmt(p.credit)])],
+          ["合計", ...given(t.trial), ...[t.adjust, t.income, t.balance].flatMap((p) => [p.debit, p.credit].map((x) => (x ? b.total(x) : "")))],
         ],
       },
     ],
@@ -1898,12 +1912,12 @@ export function totalsTrialProblem(rand: Rand): FillProblem {
   const month = monthTransactions(rand);
   const after = [...before, ...month.map((m) => m.e)];
 
-  // 空欄は、当月に動いた側の合計と、動いた科目の残高だけ（配点の35を超えない）
+  // 金額はすべて空欄。配点は、当月に動いた側の合計と、動いた科目の残高だけ（配点の35を超えない）
   const moved = totalsOf(month.map((m) => m.e));
   const now = totalsOf(after);
   const balances = new Map(trialBalance(after).map((r) => [r.account, r]));
   const b = blanks();
-  const show = (x: number, blank: boolean, why?: string): FillCell => (x ? (blank ? b.amount(x, undefined, why) : fmt(x)) : "");
+  const show = (x: number, scored: boolean, why: string): FillCell => (x ? b.cell(scored, x, undefined, why) : "");
   const prev = totalsOf(before);
   const rows: FillCell[][] = inMasterOrder([...now.keys()]).map((a) => {
     const t = now.get(a)!;
@@ -1936,7 +1950,10 @@ export function totalsTrialProblem(rand: Rand): FillProblem {
       {
         title: "合計残高試算表",
         head: ["借方残高", "借方合計", "勘定科目", "貸方合計", "貸方残高"],
-        rows: [...rows, [fmt(balanceTotal), fmt(total), "合計", fmt(total), fmt(balanceTotal)]],
+        rows: [
+          ...rows,
+          [b.total(balanceTotal), b.total(total), "合計", b.total(total), b.total(balanceTotal)],
+        ],
       },
     ],
     blanks: b.score(35),

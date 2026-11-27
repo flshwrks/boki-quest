@@ -170,7 +170,7 @@ export function mockReportText(mock: MockSession): string {
     const misses = p.blanks.flatMap((b, j) => (g.fills[i][j] ? [] : [{ b, j }]));
     if (misses.length === 0) out.push("- なし（全欄正解）");
     for (const { b, j } of misses) {
-      out.push(`- ${blankLabel(p, j)}：正解 ${fillText(b.answer)}／自分の答え ${fillText(mock.fills[i][j]) || "（空欄）"}`);
+      out.push(`- ${blankLabel(p, j)}${b.points === 0 ? "（配点なし）" : ""}：正解 ${fillText(b.answer)}／自分の答え ${fillText(mock.fills[i][j]) || "（空欄）"}`);
       if (b.why) out.push(`  - 求め方：${plainWhy(b.why)}`);
     }
   });
