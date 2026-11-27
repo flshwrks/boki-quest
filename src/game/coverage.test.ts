@@ -19,7 +19,8 @@ import { isLegacyTaxSplit, withSalesTax } from "@/content/salesTax";
 import { advance, afterResult, choose, newGame, nextLesson, planDay, skipLesson, startOrder, startUpgrade, submitEntry, upgradePreview } from "./logic";
 import { seededRand } from "./random";
 import { rollRequests } from "./requests";
-import { isNumberCell, makeMock, mockFullParts } from "./training";
+import { blankLabel, isNumberCell, makeMock, mockFullParts } from "./training";
+import { EXAM_FORMATS } from "@/content/examFormats";
 import type { FillCell, FillProblem, GameState } from "./types";
 
 /** 表のセルを、空欄なら正解の値で読む */
@@ -135,6 +136,15 @@ describe("模擬試験の追加形式", () => {
       const m = makeMock(s, seededRand(seed));
       expect(mockFullParts(m)).toEqual([45, 20, 35]);
     }
+  });
+
+  it("どの形式でも、空欄の場所の名前に行の名前（なければ何行目か）が入る", () => {
+    for (const f of EXAM_FORMATS)
+      for (let seed = 1; seed <= 10; seed++) {
+        const p = f.make(seededRand(seed));
+        const bad = p.blanks.map((_, i) => blankLabel(p, i)).filter((l) => /：(の|$)/.test(l));
+        expect(bad, f.id).toEqual([]);
+      }
   });
 
   it("第3問の答案用紙は、本番どおり問題に書かれた金額（精算表の試算表欄）のほかは全部空欄", () => {

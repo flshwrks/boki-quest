@@ -363,7 +363,7 @@ export function blankOrder(problem: FillProblem): number[] {
 /** 空欄の場所の名前（「損益計算書の『減価償却費』」「商品有高帳 6/15 売上の払出金額」など） */
 export function blankLabel(problem: FillProblem, blank: number): string {
   for (const t of problem.sheet) {
-    for (const row of t.rows) {
+    for (const [r, row] of t.rows.entries()) {
       const col = row.findIndex((c) => typeof c !== "string" && c.blank === blank);
       if (col < 0) continue;
       const named = (c: FillCell) => typeof c === "string" && c !== "" && !isNumberCell(c);
@@ -373,7 +373,8 @@ export function blankLabel(problem: FillProblem, blank: number): string {
       if (name.length > 16 && typeof row[0] === "string" && row[0]) name = row[0];
       const date = typeof row[0] === "string" && row[0].includes("/") && row[0] !== name ? `${row[0]} ` : "";
       const column = t.head?.[col] && t.head[col] !== "金額" ? `の${t.head[col]}` : "";
-      return `${t.title ?? "答案"}：${date}${name ? `「${name}」` : ""}${column}`;
+      // 名前のない行（締め切りの合計の行など）は、上から何行目か
+      return `${t.title ?? "答案"}：${date}${name ? `「${name}」` : `${r + 1}行目`}${column}`;
     }
   }
   return "";
