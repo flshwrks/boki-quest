@@ -6,12 +6,14 @@ import { fmt, parseAmount } from "@/engine/format";
 import { BANK_BY_LESSON, DRILL_LEVELS, EXAM_BANK, EXAM_WEIGHT, difficultyOf } from "@/content/examBank";
 import { LESSONS } from "@/content/lessons";
 import { pick } from "@/content/eventKit";
-import { EXAM_FORMATS, EXAM_PARTS, FORMAT_BY_ID } from "@/content/examFormats";
+import { EXAM_FORMATS, EXAM_PARTS, type ExamPart, FORMAT_BY_ID } from "@/content/examFormats";
 import { type Mastery, advance, examMistake, gradeQuestions, lessonOfTemplate, logPractice, logPractices, noteMistakes, masteryOf } from "./logic";
 
 export { type Mastery, masteryOf };
 import { type Rand, shuffle } from "./random";
 import type {
+  MockPart,
+  PracticeResult,
   Difficulty,
   DrillLevel,
   DrillSession,
@@ -190,30 +192,51 @@ export function mockQuestions(state: GameState, rand: Rand, n = MOCK_QUESTIONS):
   return [...firsts, ...rest].slice(0, n);
 }
 
-export function makeMock(state: GameState, rand: Rand): MockSession {
-  const questions = mockQuestions(state, rand);
+/** 大問だけの特訓：出題する欄（第2問は(1)(2)の両方）と制限時間 */
+export const PART_DRILLS: Record<MockPart, { parts: ExamPart[]; minutes: number; points: number }> = {
+  第2問: { parts: ["第2問(1)", "第2問(2)"], minutes: 20, points: 20 },
+  第3問: { parts: ["第3問"], minutes: 30, points: 35 },
+};
+
+/** その欄で出せる形式（講義を受けた形式だけ。模擬試験は全講義のあとなので、すべての形式） */
+const formatsFor = (state: GameState, part: ExamPart) => EXAM_FORMATS.filter((x) => x.part === part && state.lessonsDone.includes(x.lesson));
+
+/** 特訓を始められるか（その大問のどの欄にも、講義を受けた形式が1つ以上ある） */
+export const canPartDrill = (state: GameState, part: MockPart) => PART_DRILLS[part].parts.every((p) => formatsFor(state, p).length > 0);
+
+/** 模擬試験（part を渡すとその大問だけの特訓）を作る。形式は欄ごとにランダム */
+export function makeMock(state: GameState, rand: Rand, part?: MockPart): MockSession {
+  const questions = part ? [] : mockQuestions(state, rand);
   // 第2問(1)・(2)、第3問は、それぞれ出題形式を選ぶ。模擬試験では下書きの仕訳を使わないので、セーブに残さない
-  const problems = EXAM_PARTS.map((part) => {
-    const f = pick(rand, EXAM_FORMATS.filter((x) => x.part === part));
+  const problems = (part ? PART_DRILLS[part].parts : EXAM_PARTS).map((p) => {
+    const f = pick(rand, formatsFor(state, p));
     const { steps: _, ...problem } = f.make(rand);
     return { ...problem, format: f.id };
   });
   return {
+    ...(part && { part }),
     questions,
     answers: questions.map(() => null),
     problems,
     fills: problems.map((p) => p.blanks.map(() => null)),
     startedAt: null,
-    minutes: MOCK_MINUTES,
+    minutes: part ? PART_DRILLS[part].minutes : MOCK_MINUTES,
     graded: null,
   };
 }
 
-/** 模擬試験を始める。一時停止して置いてある回があれば、その続きから（一時停止の画面で再開を待つ） */
-export function startMock(state: GameState, rand: Rand): GameState {
-  if (state.phase.kind !== "training" || lessonsLeft(state).length > 0) return state;
-  if (state.pausedMock) return { ...state, pausedMock: null, phase: { kind: "mock", mock: state.pausedMock } };
-  return { ...state, phase: { kind: "mock", mock: makeMock(state, rand) } };
+/** 模擬試験・特訓の名前 */
+export const mockTitle = (m: MockSession) => (m.part ? `${m.part}特訓` : "模擬試験");
+
+/**
+ * 模擬試験（part を渡すとその大問の特訓）を始める。一時停止して置いてある回が同じ種類なら、その続きから。
+ * 別の種類の回が置いてあるときは始めない（置いてある答案を消さないため）
+ */
+export function startMock(state: GameState, rand: Rand, part?: MockPart): GameState {
+  if (state.phase.kind !== "training") return state;
+  if (state.pausedMock) return state.pausedMock.part === part ? { ...state, pausedMock: null, phase: { kind: "mock", mock: state.pausedMock } } : state;
+  if (part ? !canPartDrill(state, part) : lessonsLeft(state).length > 0) return state;
+  return { ...state, phase: { kind: "mock", mock: makeMock(state, rand, part) } };
 }
 
 /** 一時停止して置いてある模擬試験を捨てる（採点も記録もしない） */
@@ -266,16 +289,20 @@ export const problemPassed = (p: FillProblem, results: boolean[]) => problemScor
 /** 穴埋め問題の得点。results を省くと満点 */
 export const problemScore = (p: FillProblem, results?: boolean[]) => p.blanks.reduce((a, b, i) => a + (!results || results[i] ? b.points : 0), 0);
 
-/** 第1問・第2問・第3問の得点。第2問は(1)(2)の合計。graded を省くと各大問の満点 */
+/** 第1問・第2問・第3問の得点。第2問は(1)(2)の合計。特訓ならその大問の得点だけ。graded を省くと各大問の満点 */
 function partsOf(m: MockSession, graded?: MockSession["graded"]): number[] {
   const fill = (i: number) => problemScore(m.problems[i], graded?.fills[i]);
+  if (m.part) return [sum(m.problems.map((_, i) => fill(i)))];
   const first = graded ? graded.questions.filter(Boolean).length : m.questions.length;
   return [first * MOCK_POINTS, fill(0) + fill(1), fill(2)];
 }
 
-export const mockParts = (m: MockSession) => (m.graded ? partsOf(m, m.graded) : [0, 0, 0]);
+/** mockParts・mockFullParts の各要素の名前 */
+export const mockPartLabels = (m: MockSession): string[] => (m.part ? [m.part] : ["第1問", "第2問", "第3問"]);
+
+export const mockParts = (m: MockSession) => (m.graded ? partsOf(m, m.graded) : partsOf(m).map(() => 0));
 export const mockFullParts = (m: MockSession) => partsOf(m);
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 export const mockScore = (m: MockSession) => sum(mockParts(m));
 
 export function gradeMock(state: GameState): GameState {
@@ -291,9 +318,12 @@ export function gradeMock(state: GameState): GameState {
     noted,
     m.problems.map((p, i) => ({ lesson: p.lesson, ok: problemPassed(p, fills[i]) })),
   );
+  // 特訓は模擬試験の成績に入れず、形式ごとの成績（ガイドなし）に記録する
   return {
     ...logged,
-    mocks: [...state.mocks, { day: state.day, score: sum(parts), parts }],
+    ...(m.part
+      ? { practiceLog: [...logged.practiceLog, ...m.problems.map((p, i) => practiceRecord(state, p.format ?? "", p, fills[i], false))] }
+      : { mocks: [...state.mocks, { day: state.day, score: sum(parts), parts }] }),
     phase: { kind: "mock", mock: graded },
   };
 }
@@ -400,8 +430,13 @@ export function gradePractice(state: GameState): GameState {
   // ガイドつきで間違えた欄は正解で上書きされているので、最初に書いた答えを残しておいたもの（tried）を使う
   const given = p.problem.blanks.map((_, i) => p.tried?.[i] ?? p.fills[i]);
   const logged = logPractice(recordFills(state, { ...p.problem, format: p.format }, results, given), p.problem.lesson, problemPassed(p.problem, results));
-  const record = { format: p.format, day: state.day, score: problemScore(p.problem, results), full: problemScore(p.problem), guided: !!p.checks };
+  const record = practiceRecord(state, p.format, p.problem, results, !!p.checks);
   return { ...logged, practiceLog: [...logged.practiceLog, record], phase: { kind: "practice", practice: { ...p, results } } };
+}
+
+/** 形式ごとの成績の1件 */
+function practiceRecord(state: GameState, format: string, problem: FillProblem, results: boolean[], guided: boolean): PracticeResult {
+  return { format, day: state.day, score: problemScore(problem, results), full: problemScore(problem), guided };
 }
 
 export const finishPractice = (state: GameState): GameState => (state.phase.kind === "practice" ? { ...state, phase: { kind: "training" } } : state);

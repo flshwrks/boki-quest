@@ -5,7 +5,20 @@ import { type Entry, isEmptyEntry } from "@/engine/journal";
 import { EXAM_PASS } from "@/game/logic";
 import { accountChoices } from "@/content/examChoices";
 import { FORMAT_BY_ID } from "@/content/examFormats";
-import { MOCK_QUESTIONS, blankLabel, fillText, blankOrder, mockFullParts, mockLeft, mockParts, mockScore, problemScore } from "@/game/training";
+import {
+  MOCK_QUESTIONS,
+  blankLabel,
+  fillText,
+  blankOrder,
+  mockFullParts,
+  mockLeft,
+  mockPartLabels,
+  mockParts,
+  mockScore,
+  mockTitle,
+  problemScore,
+  sum,
+} from "@/game/training";
 import type { FillAnswer, FillBlank, FillCell, FillProblem, FillTable, MockSession } from "@/game/types";
 import { Calculator, useCalcResults } from "./Calculator";
 import { CbtEntryForm } from "./CbtEntryForm";
@@ -240,25 +253,41 @@ export function FillSheet({
   );
 }
 
-function Intro({ onBegin, onQuit }: { onBegin: () => void; onQuit: () => void }) {
+/** 始める前の説明（模擬試験と、大問だけの特訓） */
+function Intro({ mock, onBegin, onQuit }: { mock: MockSession; onBegin: () => void; onQuit: () => void }) {
   return (
-    <Win title="模擬試験（日商簿記3級）">
+    <Win title={mock.part ? mockTitle(mock) : "模擬試験（日商簿記3級）"}>
       <div className="flex gap-3">
         <Portrait id="hoho" size={64} className="shrink-0" />
         <div className="text-sm">
-          <p>本試験と同じ配分の模擬試験じゃ。店のことは忘れて、試験会場にいるつもりで解いてみよう。</p>
-          <ul className="mt-2 list-disc pl-5">
-            <li>第1問：仕訳 {MOCK_QUESTIONS}問（各3点・45点）。勘定科目は、本番と同じく問題ごとの選択肢から選ぶ</li>
-            <li>第2問：勘定記入と補助簿（20点）</li>
-            <li>第3問：決算整理後の財務諸表（35点）</li>
-            <li>制限時間60分・{EXAM_PASS}点以上で合格ライン。ヒントはなし</li>
-            <li>問題は行き来できる。最後に「提出する」で採点する</li>
-          </ul>
-          <p className="mt-2 text-dim">数字は毎回変わるから、何度でも挑戦できるぞ。</p>
+          {mock.part ? (
+            <>
+              <p>{mock.part}だけを、本番と同じ形で解く特訓じゃ。出題形式は毎回ランダムに選ぶぞ。</p>
+              <ul className="mt-2 list-disc pl-5">
+                <li>
+                  出題：{mock.problems.map((p) => p.title).join("・")}（{mockFullParts(mock)[0]}点）
+                </li>
+                <li>制限時間{mock.minutes}分。ヒントはなし。最後に「提出する」で採点する</li>
+                <li>結果は模擬試験の成績には入らず、問題演習の「ガイドなし」の成績に記録する</li>
+              </ul>
+            </>
+          ) : (
+            <>
+              <p>本試験と同じ配分の模擬試験じゃ。店のことは忘れて、試験会場にいるつもりで解いてみよう。</p>
+              <ul className="mt-2 list-disc pl-5">
+                <li>第1問：仕訳 {MOCK_QUESTIONS}問（各3点・45点）。勘定科目は、本番と同じく問題ごとの選択肢から選ぶ</li>
+                <li>第2問：勘定記入と補助簿（20点）</li>
+                <li>第3問：決算整理後の財務諸表（35点）</li>
+                <li>制限時間60分・{EXAM_PASS}点以上で合格ライン。ヒントはなし</li>
+                <li>問題は行き来できる。最後に「提出する」で採点する</li>
+              </ul>
+              <p className="mt-2 text-dim">数字は毎回変わるから、何度でも挑戦できるぞ。</p>
+            </>
+          )}
         </div>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-4">
-        <Btn onClick={onBegin}>試験を始める</Btn>
+        <Btn onClick={onBegin}>{mock.part ? "特訓を始める" : "試験を始める"}</Btn>
         <Btn variant="ghost" onClick={onQuit}>
           試験対策にもどる
         </Btn>
@@ -270,7 +299,7 @@ function Intro({ onBegin, onQuit }: { onBegin: () => void; onQuit: () => void })
 /** 一時停止中。タイマーは止まり、問題と答案は見えない */
 function Paused({ mock, onResume, onSuspend, onQuit }: { mock: MockSession; onResume: () => void; onSuspend: () => void; onQuit: () => void }) {
   return (
-    <Win title="模擬試験（一時停止中）">
+    <Win title={`${mockTitle(mock)}（一時停止中）`}>
       <div className="flex gap-3">
         <Portrait id="hoho" size={64} className="shrink-0" />
         <div className="text-sm">
@@ -278,7 +307,7 @@ function Paused({ mock, onResume, onSuspend, onQuit }: { mock: MockSession; onRe
             タイマーは止まっておる。残り時間は <b className="tabular-nums">{mmss(mockLeft(mock, Date.now()))}</b> じゃ。
           </p>
           <p className="mt-1 text-dim">止めている間は問題が見えないようにしてある。ここまでの答えは残っているから、再開すれば続きから解ける。</p>
-          <p className="mt-1 text-dim">試験対策の画面に戻ったり、ゲームを閉じたりしても、あとで「模擬試験の続きから」で再開できるぞ。</p>
+          <p className="mt-1 text-dim">試験対策の画面に戻ったり、ゲームを閉じたりしても、あとで「{mockTitle(mock)}の続きから」で再開できるぞ。</p>
         </div>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-4">
@@ -296,26 +325,28 @@ function Result({ mock, onFinish }: { mock: MockSession; onFinish: () => void })
   const score = mockScore(mock);
   const parts = mockParts(mock);
   const full = mockFullParts(mock);
-  const passed = score >= EXAM_PASS;
   const g = mock.graded!;
+  const labels = mockPartLabels(mock);
+  // 合格ラインは本番と同じ7割（特訓はその大問の満点の7割）
+  const passed = score >= (sum(full) * EXAM_PASS) / 100;
   const ratios = parts.map((p, i) => p / full[i]);
-  const weakest = ratios.indexOf(Math.min(...ratios));
-  const advice = [
-    "第1問の仕訳で点を落としておる。「苦手ドリル」で間違えた論点を固めるのが近道じゃ。",
-    "第2問が弱いのう。試験対策の講義「勘定記入と締め切り」「補助簿の選び方」を読み直そう。",
-    "第3問が伸びしろじゃ。決算整理仕訳を1つずつ書いてから、表の数字を埋めるとミスが減るぞ。",
-  ][weakest];
+  const weakest = labels[ratios.indexOf(Math.min(...ratios))];
+  const advice = {
+    第1問: "第1問の仕訳で点を落としておる。「苦手ドリル」で間違えた論点を固めるのが近道じゃ。",
+    第2問: "第2問が弱いのう。試験対策の講義「勘定記入と締め切り」「補助簿の選び方」を読み直そう。",
+    第3問: "第3問が伸びしろじゃ。決算整理仕訳を1つずつ書いてから、表の数字を埋めるとミスが減るぞ。",
+  }[weakest];
   return (
-    <Win title="模擬試験の結果">
+    <Win title={`${mockTitle(mock)}の結果`}>
       <div className="mb-3 flex flex-wrap items-center gap-4">
         <div className={`pop text-5xl tabular-nums ${passed ? "text-gold" : "text-ng"}`}>{score}点</div>
         <div className="text-sm">
           <p className={`text-xl ${passed ? "text-ok" : "text-ng"}`}>
-            {passed ? "合格ライン突破！" : score >= 50 ? "あと少し！" : "ここから伸ばそう"}
+            {passed ? "合格ライン突破！" : score >= sum(full) / 2 ? "あと少し！" : "ここから伸ばそう"}
           </p>
           {parts.map((p, i) => (
             <p key={i} className="tabular-nums">
-              第{i + 1}問 {p} / {full[i]}点
+              {labels[i]} {p} / {full[i]}点
             </p>
           ))}
         </div>
@@ -323,19 +354,21 @@ function Result({ mock, onFinish }: { mock: MockSession; onFinish: () => void })
       <div className="mb-3 flex gap-3 text-sm">
         <Portrait id="hoho" size={48} className="shrink-0" />
         <p>
-          {passed && score === 100
+          {passed && score === sum(full)
             ? "満点じゃと！？ もう教えることはないのう…いや、本番まで油断は禁物じゃ。"
             : passed
               ? `見事じゃ！ ${advice}`
               : advice}
         </p>
       </div>
-      <details className="mb-2">
-        <summary className="cursor-pointer text-sm">第1問を見直す</summary>
-        <div className="mt-2">
-          <ExamReview questions={mock.questions} answers={mock.answers} graded={g.questions} />
-        </div>
-      </details>
+      {mock.questions.length > 0 && (
+        <details className="mb-2">
+          <summary className="cursor-pointer text-sm">第1問を見直す</summary>
+          <div className="mt-2">
+            <ExamReview questions={mock.questions} answers={mock.answers} graded={g.questions} />
+          </div>
+        </details>
+      )}
       {mock.problems.map((p, i) => {
         const format = p.format ? FORMAT_BY_ID.get(p.format) : undefined;
         return (
@@ -392,7 +425,7 @@ export function MockExamPanel({
   const [page, setPage] = useState(0);
   const [calc, addCalc] = useCalcResults();
   if (mock.graded) return <Result mock={mock} onFinish={onFinish} />;
-  if (mock.startedAt === null) return <Intro onBegin={() => onBegin(Date.now())} onQuit={onQuit} />;
+  if (mock.startedAt === null) return <Intro mock={mock} onBegin={() => onBegin(Date.now())} onQuit={onQuit} />;
   if (mock.paused) return <Paused mock={mock} onResume={() => onResume(Date.now())} onSuspend={() => onSuspend(Date.now())} onQuit={onQuit} />;
 
   const n = mock.questions.length;
@@ -410,7 +443,7 @@ export function MockExamPanel({
 
   return (
     <CbtFrame
-      title="模擬試験"
+      title={mockTitle(mock)}
       right={
         <span className="inline-flex items-center gap-2">
           <Countdown startedAt={mock.startedAt} minutes={mock.minutes} usedMs={mock.usedMs} onTimeUp={onGrade} />

@@ -7,9 +7,21 @@ import { LESSONS, LESSON_BY_ID, PREP_LEVEL, type Lesson } from "@/content/lesson
 import { LEVELS } from "@/content/world";
 import { EXAM_PASS } from "@/game/logic";
 import { type Memory, memoryOf, retention } from "@/game/memory";
-import { DRILL_SIZE, LESSONS_WITH_QUESTIONS, type Mastery, formatProgress, lessonsLeft, masteryOf, mockLeft, weakLessons } from "@/game/training";
+import {
+  DRILL_SIZE,
+  LESSONS_WITH_QUESTIONS,
+  type Mastery,
+  PART_DRILLS,
+  canPartDrill,
+  formatProgress,
+  lessonsLeft,
+  masteryOf,
+  mockLeft,
+  mockTitle,
+  weakLessons,
+} from "@/game/training";
 import { mmss } from "./ExamPanel";
-import type { DrillLevel, DrillSession, GameState, LessonId } from "@/game/types";
+import type { DrillLevel, DrillSession, GameState, LessonId, MockPart } from "@/game/types";
 import { DIFFICULTY_LABEL, DRILL_LEVELS, difficultyOf } from "@/content/examBank";
 import { fillNotes, journalNotes } from "@/game/notes";
 import { QuizCard } from "./Question";
@@ -70,14 +82,16 @@ export function TrainingHub({
   onClose: () => void;
   onNotes: () => void;
   onDrill: (lesson: LessonId | null) => void;
-  onMock: () => void;
-  /** 一時停止して置いてある模擬試験を捨てる */
+  /** 模擬試験を始める（part を渡すとその大問だけの特訓） */
+  onMock: (part?: MockPart) => void;
+  /** 一時停止して置いてある模擬試験・特訓を捨てる */
   onDiscardMock: () => void;
   onDrillLevel: (level: DrillLevel) => void;
   onLesson: (lesson: LessonId) => void;
   onPractice: (format: string) => void;
 }) {
   const mastery = masteryOf(state);
+  const paused = state.pausedMock;
   const progress = formatProgress(state);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   const soloPassed = EXAM_FORMATS.filter((f) => (progress.get(f.id)?.bestSolo ?? 0) >= 0.7).length;
@@ -229,6 +243,32 @@ export function TrainingHub({
         ))}
       </section>
 
+      {paused && (
+        <section className="mb-4 rounded border border-gold/60 p-2">
+          <p className="mb-2 text-sm">一時停止中の{mockTitle(paused)}がある。続きから解くか、やめると、ほかの試験を始められる。</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Btn onClick={() => onMock(paused.part)}>
+              {mockTitle(paused)}の続きから（残り {mmss(mockLeft(paused, 0))}）
+            </Btn>
+            <QuitButton onQuit={onDiscardMock} label="この回をやめる（採点しない）" />
+          </div>
+        </section>
+      )}
+
+      <section className="mb-4">
+        <h3 className="mb-1 text-gold">第2問・第3問の特訓</h3>
+        <p className="mb-2 text-xs text-dim">
+          模擬試験の第2問・第3問だけを、本番と同じ形（時間制限つき・ヒントなし）で解く。出題形式は、講義を受けた形式から毎回ランダムに選ぶ。結果は問題演習の「ガイドなし」の成績に入る。
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(PART_DRILLS) as MockPart[]).map((part) => (
+            <Btn key={part} disabled={!!paused || !canPartDrill(state, part)} onClick={() => onMock(part)}>
+              {part}特訓（{PART_DRILLS[part].minutes}分・{PART_DRILLS[part].points}点）
+            </Btn>
+          ))}
+        </div>
+      </section>
+
       <section className="mb-4">
         <h3 className="mb-1 text-gold">模擬試験（60分・100点）</h3>
         {left.length > 0 ? (
@@ -240,13 +280,10 @@ export function TrainingHub({
               .join("、")}
             {left.length > 3 ? " ほか" : ""}）
           </p>
-        ) : state.pausedMock ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <Btn onClick={onMock}>模擬試験の続きから（残り {mmss(mockLeft(state.pausedMock, 0))}）</Btn>
-            <QuitButton onQuit={onDiscardMock} label="この回をやめる（採点しない）" />
-          </div>
         ) : (
-          <Btn onClick={onMock}>模擬試験に挑戦する</Btn>
+          <Btn disabled={!!paused} onClick={() => onMock()}>
+            模擬試験に挑戦する
+          </Btn>
         )}
         {state.mocks.length > 0 && (
           <div className="mt-2 text-xs">

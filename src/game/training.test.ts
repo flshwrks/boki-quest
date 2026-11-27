@@ -31,6 +31,10 @@ import {
   discardPausedMock,
   mockLeft,
   setDrillLevel,
+  canPartDrill,
+  mockFullParts,
+  problemScore,
+  PART_DRILLS,
 } from "./training";
 import type { FillCell, FillProblem, FillTable, GameState } from "./types";
 
@@ -192,6 +196,45 @@ describe("苦手ドリル", () => {
     const s = startDrill(trainingState(), "credit", seededRand(3));
     if (s.phase.kind !== "drill") throw new Error("ドリルが始まらない");
     expect(s.phase.drill.questions.every((q) => q.lesson === "credit")).toBe(true);
+  });
+});
+
+describe("第2問・第3問の特訓", () => {
+  it("その大問だけを時間制限つきで出し、満点は第2問20点・第3問35点。結果は模試の成績ではなく形式ごとの成績に入る", () => {
+    for (const [part, n] of [["第2問", 2], ["第3問", 1]] as const) {
+      const { points: full, minutes } = PART_DRILLS[part];
+      expect(full).toBe(part === "第2問" ? 20 : 35);
+      for (let seed = 1; seed <= 20; seed++) {
+        let s = startMock(trainingState(), seededRand(seed), part);
+        if (s.phase.kind !== "mock") throw new Error("特訓が始まらない");
+        const m = s.phase.mock;
+        expect(m.part).toBe(part);
+        expect(m.questions).toEqual([]);
+        expect(m.problems.length).toBe(n);
+        expect(m.minutes).toBe(minutes);
+        expect(mockFullParts(m)).toEqual([full]);
+        m.problems.forEach((p, i) => p.blanks.forEach((b, j) => (s = setMockFill(s, i, j, typeof b.answer === "number" ? String(b.answer) : b.answer))));
+        s = gradeMock(beginMock(s, 0));
+        if (s.phase.kind !== "mock") throw new Error("採点できない");
+        expect(mockScore(s.phase.mock)).toBe(full);
+        expect(s.mocks).toEqual([]);
+        expect(s.practiceLog.map((r) => [r.format, r.score, r.guided])).toEqual(m.problems.map((p) => [p.format, problemScore(p), false]));
+      }
+    }
+  });
+
+  it("講義を受けた形式だけから出し、まだ出せる形式がない大問は始められない", () => {
+    const fresh = { ...trainingState(), lessonsDone: [] };
+    expect(canPartDrill(fresh, "第3問")).toBe(false);
+    expect(startMock(fresh, seededRand(1), "第3問").phase.kind).toBe("training");
+  });
+
+  it("一時停止して置いてある回があると、別の種類は始めず、同じ種類なら続きから", () => {
+    const s = suspendMock(beginMock(startMock(trainingState(), seededRand(2), "第3問"), 0), 60000);
+    expect(s.pausedMock?.part).toBe("第3問");
+    expect(startMock(s, seededRand(3))).toBe(s);
+    expect(startMock(s, seededRand(3), "第2問")).toBe(s);
+    expect(startMock(s, seededRand(3), "第3問").phase).toMatchObject({ kind: "mock", mock: { part: "第3問" } });
   });
 });
 

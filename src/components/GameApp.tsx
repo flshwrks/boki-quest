@@ -354,6 +354,10 @@ function Title({
         <CloudPanel status={cloud} onConnect={onConnect} />
         <SpriteStylePicker className="mt-3 border-t border-white/20 pt-3" />
       </Win>
+      {/* 更新が届いているかを見分ける版の番号（コミット番号とビルド日時） */}
+      <p className="text-xs text-dim tabular-nums">
+        Ver. {process.env.APP_VERSION}（{process.env.APP_BUILT_AT} ビルド）
+      </p>
     </main>
   );
 }
@@ -656,7 +660,7 @@ export default function GameApp() {
           state={state}
           onClose={() => update(closeTraining)}
           onDrill={(lesson) => update((s) => startDrill(s, lesson, rand))}
-          onMock={() => update((s) => startMock(s, rand))}
+          onMock={(part) => update((s) => startMock(s, rand, part))}
           onDiscardMock={() => update(discardPausedMock)}
           onDrillLevel={(level) => update((s) => setDrillLevel(s, level))}
           onLesson={(lesson) => update((s) => startPrepLesson(s, lesson))}

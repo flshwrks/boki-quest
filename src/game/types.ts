@@ -386,8 +386,13 @@ export interface ProblemPractice {
   tried?: FillAnswer[];
 }
 
+/** 大問だけの特訓（第2問だけ・第3問だけ） */
+export type MockPart = "第2問" | "第3問";
+
 /** 模擬試験。第1問は仕訳15問（各3点）、第2問・第3問は穴埋め */
 export interface MockSession {
+  /** 大問だけの特訓なら、その大問。なければ本番と同じ模擬試験（第1問〜第3問） */
+  part?: MockPart;
   questions: ExamQuestion[];
   answers: (Entry | null)[];
   problems: FillProblem[];

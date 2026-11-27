@@ -5,7 +5,7 @@ import { FORMAT_BY_ID } from "@/content/examFormats";
 import { LESSON_BY_ID } from "@/content/lessons";
 import { dateLabel } from "@/content/world";
 import { lessonOfTemplate, masteryOf } from "./logic";
-import { blankLabel, fillText, mistakeQuestion, mockFullParts, mockParts, mockScore } from "./training";
+import { blankLabel, fillText, mistakeQuestion, mockFullParts, mockPartLabels, mockParts, mockScore, mockTitle } from "./training";
 import type { FillMistake, GameState, LessonId, Mistake, MockSession, Voucher } from "./types";
 
 /** 第1問（仕訳）の間違い。同じ問題文の間違いを1つにまとめる */
@@ -157,13 +157,17 @@ export function mockReportText(mock: MockSession): string {
   if (!g) return "";
   const parts = mockParts(mock);
   const full = mockFullParts(mock);
-  const out = ["# ボキクエ 模擬試験の結果", `- 合計：${mockScore(mock)}点`, ...parts.map((p, i) => `- 第${i + 1}問：${p}/${full[i]}点`), ""];
-  out.push("## 第1問で間違えた問題");
-  const wrong = mock.questions.flatMap((q, i) => (g.questions[i] ? [] : [{ q, a: mock.answers[i] }]));
-  if (wrong.length === 0) out.push("- なし（全問正解）");
-  for (const { q, a } of wrong) {
-    out.push(`- [${LESSON_BY_ID[q.lesson].title}] ${q.text}`, `  - 正解：${entryText(q.answer)}`, `  - 自分の答え：${a ? entryText(a) : "（未回答）"}`);
-    if (q.trap) out.push(`  - ポイント：${q.trap}`);
+  const labels = mockPartLabels(mock);
+  const out = [`# ボキクエ ${mockTitle(mock)}の結果`, `- 合計：${mockScore(mock)}点`, ...parts.map((p, i) => `- ${labels[i]}：${p}/${full[i]}点`), ""];
+  // 第1問（特訓にはない）
+  if (mock.questions.length > 0) {
+    out.push("## 第1問で間違えた問題");
+    const wrong = mock.questions.flatMap((q, i) => (g.questions[i] ? [] : [{ q, a: mock.answers[i] }]));
+    if (wrong.length === 0) out.push("- なし（全問正解）");
+    for (const { q, a } of wrong) {
+      out.push(`- [${LESSON_BY_ID[q.lesson].title}] ${q.text}`, `  - 正解：${entryText(q.answer)}`, `  - 自分の答え：${a ? entryText(a) : "（未回答）"}`);
+      if (q.trap) out.push(`  - ポイント：${q.trap}`);
+    }
   }
   mock.problems.forEach((p, i) => {
     out.push("", `## ${p.title}（${g.fills[i].filter(Boolean).length}/${p.blanks.length}欄正解）`);
