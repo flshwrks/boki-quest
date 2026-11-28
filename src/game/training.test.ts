@@ -91,9 +91,19 @@ describe("模擬試験の問題", () => {
       const [pl, bs] = p.sheet;
       checkColumn(p, pl, 1);
       checkColumn(p, pl, 3);
-      // 資産の側は、控除科目（△）を引く
-      checkColumn(p, bs, 1, (r) => (typeof r[1] !== "string" ? (r[1].prefix ? -1 : 1) : r[1].startsWith("△") ? -1 : 1));
-      checkColumn(p, bs, 3);
+      // 資産の側は2列：外側の列（2列目）の合計が資産合計。内側の列は「元の金額 − 控除額 ＝ 外側の金額」
+      checkColumn(p, bs, 2);
+      checkColumn(p, bs, 4);
+      const inner = amountsOf(p, bs, 1);
+      const outer = amountsOf(p, bs, 2);
+      let gross = 0;
+      bs.rows.slice(0, -1).forEach((r, i) => {
+        if (!inner[i]) return;
+        if (outer[i]) {
+          expect(gross - inner[i], `${String(r[0])}`).toBe(outer[i]);
+          gross = 0;
+        } else gross = inner[i];
+      });
       // 税金と当期純利益（当期純利益は費用の側、当期純損失は収益の側。科目名は選ぶ欄）
       const plCells = pl.rows.slice(0, -1);
       const name = (c: FillCell) => (typeof c === "string" ? c : String(p.blanks[c.blank].answer));

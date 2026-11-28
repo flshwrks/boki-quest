@@ -16,6 +16,7 @@ import {
   gradeMock,
   gradePractice,
   nextPracticeStep,
+  isEmptyBlank,
   openNotes,
   recordFills,
   setMockAnswer,
@@ -36,7 +37,11 @@ function gradedMock(seed: number) {
   if (s.phase.kind !== "mock") throw new Error("模試が始まらない");
   const m = s.phase.mock;
   m.questions.forEach((q, i) => (s = setMockAnswer(s, i, i === 0 ? wrongEntry : q.answer)));
-  m.problems.forEach((p, i) => p.blanks.forEach((b, j) => (s = setMockFill(s, i, j, j === 0 ? null : answerValue(b)))));
+  // 各大問で、書くべき欄（何も書かない欄ではない）の最初の1つだけを空けて間違える
+  m.problems.forEach((p, i) => {
+    const miss = p.blanks.findIndex((b) => !isEmptyBlank(b));
+    p.blanks.forEach((b, j) => (s = setMockFill(s, i, j, j === miss ? null : answerValue(b))));
+  });
   return { s: gradeMock(s), m };
 }
 

@@ -241,7 +241,7 @@ function prepaidLedger(rand: Rand): FillProblem {
   );
 }
 
-const MONTH_END: Record<number, number> = { 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30 };
+const MONTH_END: Record<number, number> = { 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31 };
 
 /** 利息の未払い：支払利息勘定と未払利息勘定 */
 function accruedLedger(rand: Rand): FillProblem {
@@ -773,14 +773,10 @@ export function allowanceLedgerProblem(rand: Rand): FillProblem {
 
 /** T字の勘定。左右の行を横に並べ、最後に左右の合計の行（入力欄・配点なし）をつける */
 function tAccount(b: Blanks, title: string, left: FillCell[][], right: FillCell[][], total: number): FillTable {
-  const none: FillCell[] = ["", "", ""];
   return {
     title,
     head: ["日付", "摘要", "金額", "日付", "摘要", "金額"],
-    rows: [
-      ...Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [...(left[i] ?? none), ...(right[i] ?? none)]),
-      ["", "", b.total(total), "", "", b.total(total)],
-    ],
+    rows: [...zip(left, right, [3, 3]), ["", "", b.total(total), "", "", b.total(total)]],
   };
 }
 
@@ -986,6 +982,204 @@ export function equityLedgerProblem(rand: Rand): FillProblem {
   );
 }
 
+// ───────── 第2問(1)（別形式） 固定資産台帳 ─────────
+
+const YEARS = ["X5年度", "X6年度", "X7年度", "X8年度"];
+
+/**
+ * 固定資産台帳：取得した年度（月割）から当期（X8年度）までの、期首・期末の帳簿価額と減価償却累計額、当年度の償却額。
+ * 翌期（X9年度）に売却したときの売却損益も答える（期首の売却か、期中の売却で月割の償却をしてからの売却）
+ */
+export function fixedAssetBookProblem(rand: Rand): FillProblem {
+  const life = pick(rand, [4, 5, 6, 8]);
+  // 耐用年数4年で4月に取得すると、X8年度末で償却が終わってしまうので、4月以外にする
+  const am = life === 4 ? pick(rand, [7, 10, 1]) : pick(rand, [4, 7, 10, 1]);
+  const cost = life * 12 * 1000 * ri(rand, 3, 10);
+  const annual = cost / life;
+  const firstMonths = monthsToMarch(am);
+  const first = (annual * firstMonths) / 12;
+  const deps = [first, annual, annual, annual];
+  // 各年度の期首・期末の減価償却累計額（償却額の累計）
+  let acc = 0;
+  const opens = deps.map((d) => (acc += d) - d);
+  const acq = `X${am >= 4 ? 5 : 6}年${am}月1日`;
+  // 売却：X9年度の期首か、期中（月末）
+  const sm = pick(rand, [0, 0, 6, 9, 12]);
+  const used = sm ? sm - 3 : 0;
+  const saleDep = (annual * used) / 12;
+  const closingAcc = acc;
+  const bookAtSale = cost - closingAcc - saleDep;
+  // 売却額は帳簿価額と必ず違う額（損か益が出る）。帳簿価額より下げてマイナスになるときは、上に振る
+  const offset = 1000 * ri(rand, 1, 20);
+  const price = rand() < 0.5 && bookAtSale - offset > 0 ? bookAtSale - offset : bookAtSale + offset;
+  const diff = price - bookAtSale;
+  const saleDate = sm ? `X9年${sm}月${MONTH_END[sm]}日` : "X9年4月1日（期首）";
+  const b = blanks();
+  // 配点：1年目と2年目の償却額、3年目の期末帳簿価額、当期末の累計額、当期首の帳簿価額、売却損益（金額と損益）
+  const scoredAt = new Set(["0-1", "1-1", "2-2", "3-4", "3-0"]);
+  const yearRows: FillCell[][] = YEARS.map((y, i) => {
+    const open = opens[i];
+    const close = open + deps[i];
+    const cells: [number, string][] = [
+      [cost - open, `前年度の期末帳簿価額と同じ。取得原価${fmt(cost)} − 期首の累計額${fmt(open)} = ${fmt(cost - open)}円。`],
+      [
+        deps[i],
+        i === 0
+          ? withTrap(`1年分 ${fmt(cost)} ÷ ${life}年 = ${fmt(annual)}円を、取得した${am}月〜3月の${firstMonths}か月分だけ：${fmt(annual)} × ${firstMonths}/12 = ${fmt(first)}円。`, "取得した年度は月割。取得した月も1か月に数える。")
+          : `取得原価 ÷ 耐用年数 = ${fmt(cost)} ÷ ${life} = ${fmt(annual)}円（1年分）。`,
+      ],
+      [cost - close, `期首帳簿価額${fmt(cost - open)} − 当年度償却額${fmt(deps[i])} = ${fmt(cost - close)}円。取得原価 − 期末の累計額でも同じ。`],
+      [open, "前年度の期末減価償却累計額と同じ。"],
+      [close, `期首の累計額${fmt(open)} ＋ 当年度償却額${fmt(deps[i])} = ${fmt(close)}円。これまでに償却した合計。`],
+    ];
+    return [
+      y,
+      ...cells.map(([x, why], col): FillCell => (i === 0 && (col === 0 || col === 3) ? "－" : b.cell(scoredAt.has(`${i}-${col}`), x, undefined, why))),
+    ];
+  });
+  const gainWhy = withTrap(
+    `${sm ? `売却した年度も、${sm}月までの${used}か月分を償却する：${fmt(annual)} × ${used}/12 = ${fmt(saleDep)}円。` : "期首に売ったので、X9年度の償却はない。"}売却時の帳簿価額は 取得原価${fmt(cost)} − 累計額${fmt(closingAcc)}${sm ? ` − 当年度の償却${fmt(saleDep)}` : ""} = ${fmt(bookAtSale)}円。売却額${fmt(price)} − ${fmt(bookAtSale)} = ${diff > 0 ? "" : "△"}${fmt(Math.abs(diff))}円。`,
+    sm ? "期中に売ったときは、売る月までの償却を先にする。これを忘れると、帳簿価額が大きいまま計算してしまう。" : "取得原価と比べない。比べるのは帳簿価額（取得原価 − 減価償却累計額）。",
+  );
+  const lossGain = diff > 0 ? "益" : "損";
+  return {
+    title: "第2問(1) 固定資産台帳",
+    short: "第2問(1)",
+    lesson: "ledgerclose",
+    lead: [
+      `次の備品の固定資産台帳を完成させ、下記の問に答えなさい。当社の決算日は毎年3月31日で、当期（X8年度）はX8年4月1日からX9年3月31日までである。期中に取得・売却した年度の減価償却費は月割で計算する。`,
+      `問：X9年度の${saleDate}に、この備品を${fmt(price)}円で売却し、代金は現金で受け取った。この売却で生じた固定資産売却損益を答えなさい。`,
+    ],
+    given: [
+      {
+        title: "固定資産台帳（備品）",
+        head: ["取得年月日", "取得原価", "償却方法", "耐用年数", "残存価額"],
+        rows: [[acq, fmt(cost), "定額法", `${life}年`, "ゼロ"]],
+      },
+    ],
+    sheet: [
+      { title: "固定資産台帳", head: ["年度", "期首帳簿価額", "当年度償却額", "期末帳簿価額", "期首減価償却累計額", "期末減価償却累計額"], rows: yearRows },
+      {
+        title: "固定資産売却損益",
+        head: ["", "金額", "損益"],
+        rows: [["固定資産売却", b.amount(Math.abs(diff), undefined, gainWhy), b.select(lossGain, ["損", "益"], `売却額が帳簿価額より${diff > 0 ? "多いので益" : "少ないので損"}。`)]],
+      },
+    ],
+    blanks: b.score(10),
+    steps: [
+      ...deps.map((d, i) => ({
+        label: YEARS[i],
+        text: `${YEARS[i]}の決算：減価償却費を計上する（間接法）。`,
+        answer: flow("減価償却費", "備品減価償却累計額", d),
+        note: i === 0 ? `取得した年度は${firstMonths}か月分の月割。` : "1年分。",
+      })),
+      {
+        label: "売却",
+        text: `${saleDate}：備品を${fmt(price)}円で売却し、代金は現金で受け取った。`,
+        answer: entry(
+          [
+            ["備品減価償却累計額", closingAcc],
+            ...(saleDep ? ([["減価償却費", saleDep]] as Lines) : []),
+            ["現金", price],
+            ...(diff < 0 ? ([["固定資産売却損", -diff]] as Lines) : []),
+          ],
+          [["備品", cost], ...(diff > 0 ? ([["固定資産売却益", diff]] as Lines) : [])],
+        ),
+        note: `帳簿価額${fmt(bookAtSale)}円と売却額${fmt(price)}円の差が売却${lossGain}。`,
+        trap: "備品は取得原価のまま消し、累計額も消す。差額が売却損益。",
+      },
+    ],
+  };
+}
+
+// ───────── 第2問(2)（別形式） 小問の組み合わせ ─────────
+
+/**
+ * 本番の第2問(2)によくある、小問の組み合わせ：取引ごとの補助簿の選択・一部現金取引の振替伝票・月割の減価償却費。
+ * 伝票は、入金伝票（出金伝票）の科目から起票の方法（取引を分けたか、全額を掛けにしたか）を読み取る
+ */
+export function mixedSmallProblem(rand: Rand): FillProblem {
+  const k = amt(rand, 10000);
+  const b = blanks();
+  // 問1：補助簿（3つの取引）
+  const bookRows = subBookRows(b, rand, 1, 2);
+  // 問2：一部現金取引の振替伝票
+  const sale = rand() < 0.5;
+  const total = k(15, 40);
+  const cash = k(3, total / 10000 - 5);
+  const whole = rand() < 0.5;
+  const goods: AccountName = sale ? "売上" : "仕入";
+  const credit: AccountName = sale ? "売掛金" : "買掛金";
+  const slipKind = sale ? "入金伝票" : "出金伝票";
+  const slipAccount = whole ? credit : goods;
+  const transfer = whole ? total : total - cash;
+  const [dr, cr]: AccountName[] = sale ? [credit, goods] : [goods, credit];
+  const opts = ["現金", "売掛金", "買掛金", "売上", "仕入", "普通預金"];
+  /** 取引全体の仕訳の、代金の側（現金と掛け） */
+  const split: Lines = [
+    ["現金", cash],
+    [credit, total - cash],
+  ];
+  const slipWhy = withTrap(
+    whole
+      ? `${slipKind}の科目が「${slipAccount}」なので、いったん全額を掛けで${sale ? "売り上げ" : "仕入れ"}、そのうち${fmt(cash)}円をすぐ${sale ? "回収した" : "支払った"}ことにする方法。振替伝票は全額の${fmt(total)}円。`
+      : `${slipKind}の科目が「${slipAccount}」なので、取引を現金の部分（${fmt(cash)}円）と掛けの部分に分けて起票する方法。振替伝票は掛けの${fmt(transfer)}円だけ。`,
+    "確かめ：振替伝票と入金（出金）伝票の仕訳を足すと、もとの取引の仕訳に戻る。",
+  );
+  // 問3：月割の減価償却費（月次決算で1か月分）
+  const life = pick(rand, [4, 5, 6]);
+  const equipment = life * 12 * 1000 * ri(rand, 3, 9);
+  const monthly = equipment / life / 12;
+  return {
+    title: "第2問(2) 小問（補助簿・伝票・減価償却）",
+    short: "第2問(2)",
+    lesson: "slips",
+    lead: [
+      "次の各問に答えなさい。商品売買は3分法で処理し、3伝票制を採用している。",
+      `問2：商品${fmt(total)}円を${sale ? "売り上げ" : "仕入れ"}、代金のうち${fmt(cash)}円は現金で${sale ? "受け取り" : "支払い"}、残額は掛けとした。${slipKind}を「${slipAccount} ${fmt(cash)}円」と作成したとき、振替伝票を作成しなさい。`,
+      `問3：当月1日に備品${fmt(equipment)}円を購入した。残存価額ゼロ、耐用年数${life}年の定額法で、月次決算において当月分の減価償却費を月割で計上する。その金額を答えなさい。`,
+    ],
+    sheet: [
+      { title: "問1 記入する補助簿（すべて選ぶ）", head: ["", "取引", "補助簿"], rows: bookRows },
+      {
+        title: "問2 振替伝票",
+        head: ["借方科目", "金額", "貸方科目", "金額"],
+        rows: [
+          [
+            b.select(dr, opts, slipWhy),
+            b.amount(transfer, undefined, slipWhy),
+            b.select(cr, opts, slipWhy, false),
+            b.cell(false, transfer, undefined, slipWhy),
+          ],
+        ],
+      },
+      {
+        title: "問3 当月分の減価償却費",
+        head: ["", "金額"],
+        rows: [
+          [
+            "減価償却費",
+            b.amount(
+              monthly,
+              undefined,
+              withTrap(`1年分 ${fmt(equipment)} ÷ ${life}年 = ${fmt(equipment / life)}円。月次決算なので1か月分：÷ 12 = ${fmt(monthly)}円。`, "1年分を計上しない。月次決算はその月の分だけ。"),
+            ),
+          ],
+        ],
+      },
+    ],
+    blanks: b.score(10),
+    steps: [
+      {
+        label: "伝票",
+        text: `問2の取引全体を仕訳しなさい（伝票に分ける前）。`,
+        answer: sale ? entry(split, [[goods, total]]) : entry([[goods, total]], split),
+        note: `この仕訳から、${slipKind}の分（${sale ? `現金／${slipAccount}` : `${slipAccount}／現金`} ${fmt(cash)}円）を除いた残りが振替伝票になる。`,
+      },
+    ],
+  };
+}
+
 // ───────── 第2問(2) 補助簿の選択 ─────────
 
 export const SUB_BOOKS = [
@@ -1085,11 +1279,10 @@ export const SUB_BOOK_HARD: SubBookCase[] = [
   ],
 ];
 
-export function subBookProblem(rand: Rand): FillProblem {
-  const b = blanks();
-  // 本番は4〜5つの取引のうち、ほとんどが複合した取引。本番レベルを3つ、基本を2つ
-  const picked = shuffle([...shuffle(SUB_BOOK_HARD, rand).slice(0, 3), ...shuffle(SUB_BOOK_CASES, rand).slice(0, 2)], rand);
-  const rows: FillCell[][] = picked.map(([text, books, journal, trap], i) => [
+/** 補助簿の選択の行：本番レベルの取引 hard 個と基本の取引 basic 個を混ぜて並べる */
+function subBookRows(b: Blanks, rand: Rand, hard: number, basic: number): FillCell[][] {
+  const picked = shuffle([...shuffle(SUB_BOOK_HARD, rand).slice(0, hard), ...shuffle(SUB_BOOK_CASES, rand).slice(0, basic)], rand);
+  return picked.map(([text, books, journal, trap], i) => [
     `(${i + 1})`,
     text,
     b.multi(
@@ -1101,6 +1294,12 @@ export function subBookProblem(rand: Rand): FillProblem {
       ),
     ),
   ]);
+}
+
+export function subBookProblem(rand: Rand): FillProblem {
+  const b = blanks();
+  // 本番は4〜5つの取引のうち、ほとんどが複合した取引。本番レベルを3つ、基本を2つ
+  const rows = subBookRows(b, rand, 3, 2);
   return {
     title: "第2問(2) 補助簿の選択",
     short: "第2問(2)",
@@ -1615,7 +1814,7 @@ export function closingProblem(rand: Rand): FillProblem {
   const adjusted = adjustedWhy(trial, steps);
   const shown = (account: AccountName) => {
     const label = statementLabel(account);
-    const contra = categoryOf(account) === "contra" ? "資産から差し引く形（△）で書く。" : "";
+    const contra = categoryOf(account) === "contra" ? "差し引く資産のすぐ下、内側の列に書く。" : "";
     return `${label !== account ? `表では「${label}」と表示する。` : ""}${contra}${adjusted(account)}`;
   };
   const cell = (account: AccountName, amount: number, prefix?: string): FillCell => b.cell(focus.has(account), amount, prefix, shown(account));
@@ -1639,27 +1838,38 @@ export function closingProblem(rand: Rand): FillProblem {
   (net >= 0 ? left : right).push(netRow);
   const plTotal = Math.max(revenue, expense);
 
-  // 貸借対照表（勘定式）：控除科目は、差し引く資産のすぐ下に「△」で書く
-  // 受取手形と売掛金の両方があれば、貸倒引当金は残高の割合でそれぞれの下に分かれる（contrasUnder）
+  // 貸借対照表（勘定式）：本番の答案用紙と同じく、資産の側は2列。
+  // 控除科目（貸倒引当金・減価償却累計額）のある資産は、内側の列に元の金額と控除額を縦に並べ、外側の列に差し引いた額を書く（配点は外側）。
+  // 控除科目のない資産は、はじめから外側の列に書く。受取手形と売掛金の両方があれば、貸倒引当金は残高の割合でそれぞれの下に分かれる（contrasUnder）
   const under = contrasUnder(s);
   const allowanceSplit = s.assets.filter((a) => a.account === "受取手形" || a.account === "売掛金").length > 1;
-  const contraCell = (asset: AccountName, k: { account: AccountName; amount: number }): FillCell =>
+  const contraWhy = (asset: AccountName, k: { account: AccountName; amount: number }) =>
     allowanceSplit && k.account === "貸倒引当金"
-      ? b.amount(
-          k.amount,
-          "△",
-          withTrap(
-            `${asset}の期末残高 × 率 = ${fmt(k.amount)}円。貸倒引当金は、受取手形と売掛金の残高ごとに分けて、それぞれの下に書く。`,
-            "合計の金額を売掛金の下にまとめて書かない。受取手形の下にも、その分の引当金を書く。",
-          ),
+      ? withTrap(
+          `${asset}の期末残高 × 率 = ${fmt(k.amount)}円。貸倒引当金は、受取手形と売掛金の残高ごとに分けて、それぞれの下に書く。`,
+          "合計の金額を売掛金の下にまとめて書かない。受取手形の下にも、その分の引当金を書く。",
         )
-      : cell(k.account, k.amount, "△");
+      : shown(k.account);
   const assets: FillCell[][] = s.assets
     .filter((a) => categoryOf(a.account) === "asset")
-    .flatMap((a) => [
-      [statementLabel(a.account), cell(a.account, a.amount)],
-      ...(under.get(a.account) ?? []).map((k) => [`　${statementLabel(k.account)}`, contraCell(a.account, k)]),
-    ]);
+    .flatMap((a) => {
+      const ks = under.get(a.account) ?? [];
+      if (ks.length === 0) return [[statementLabel(a.account), "", cell(a.account, a.amount)]];
+      const net = a.amount - sumAmounts(ks);
+      const scored = focus.has(a.account) || ks.some((k) => focus.has(k.account));
+      const netWhy = withTrap(
+        `${statementLabel(a.account)} ${fmt(a.amount)}円 − ${ks.map((k) => `${statementLabel(k.account)} ${fmt(k.amount)}円`).join(" − ")} = ${fmt(net)}円。差し引いたあとの金額を外側の列に書く。`,
+        "資産の合計に入るのは外側の列だけ。内側の列の金額まで足すと、二重に数えてしまう。",
+      );
+      return [
+        [statementLabel(a.account), b.cell(false, a.amount, undefined, `${shown(a.account)} 差し引く前の金額なので、内側の列に書く。`), ""],
+        ...ks.map((k, i): FillCell[] => [
+          statementLabel(k.account),
+          b.cell(false, k.amount, undefined, contraWhy(a.account, k)),
+          i === ks.length - 1 ? b.cell(scored, net, undefined, netWhy) : "",
+        ]),
+      ];
+    });
   const claims: FillCell[][] = [
     ...s.liabilities.map((l): FillCell[] => [statementLabel(l.account), cell(l.account, l.amount)]),
     ...s.equity.map((e): FillCell[] =>
@@ -1694,8 +1904,8 @@ export function closingProblem(rand: Rand): FillProblem {
       },
       {
         title: "貸借対照表",
-        head: ["資産", "金額", "負債及び純資産", "金額"],
-        rows: [...zip(assets, claims), ["", b.total(bsTotal), "", b.total(bsTotal)]],
+        head: ["資産", "（内訳）", "金額", "負債及び純資産", "金額"],
+        rows: [...zip(assets, claims, [3, 2]), ["", "", b.total(bsTotal), "", b.total(bsTotal)]],
       },
     ],
     blanks: b.score(35, true),
@@ -1703,9 +1913,10 @@ export function closingProblem(rand: Rand): FillProblem {
   };
 }
 
-/** 左右の表を1行ずつ横に並べる（短いほうは空欄で埋める） */
-function zip(left: FillCell[][], right: FillCell[][]): FillCell[][] {
-  return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [...(left[i] ?? ["", ""]), ...(right[i] ?? ["", ""])]);
+/** 左右の表を1行ずつ横に並べる（短いほうは空欄で埋める）。widths は左右の表の列の数 */
+function zip(left: FillCell[][], right: FillCell[][], [leftWidth, rightWidth] = [2, 2]): FillCell[][] {
+  const none = (n: number): FillCell[] => Array.from({ length: n }, () => "");
+  return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [...(left[i] ?? none(leftWidth)), ...(right[i] ?? none(rightWidth))]);
 }
 
 /**

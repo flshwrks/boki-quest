@@ -1,7 +1,8 @@
 // 本番どおりの答案用紙（両側の入力欄・科目名の頭を選ぶ欄・当期純損失）と、損益と剰余金の配当の勘定記入
 import { describe, expect, it } from "vitest";
 import { parseAmount } from "@/engine/format";
-import { equityLedgerProblem, totalsTrialProblem, trialAfterProblem, worksheetProblem } from "@/content/mockExam";
+import { isBalanced } from "@/engine/journal";
+import { equityLedgerProblem, fixedAssetBookProblem, mixedSmallProblem, totalsTrialProblem, trialAfterProblem, worksheetProblem } from "@/content/mockExam";
 import { seededRand } from "./random";
 import { fillCorrect, isEmptyBlank, startPractice } from "./training";
 import { newGame } from "./logic";
@@ -131,5 +132,61 @@ describe("第2問(1)：損益と剰余金の配当", () => {
       for (const s of p.steps!) expect(s.answer.debit.reduce((a, l) => a + l.amount, 0)).toBe(s.answer.credit.reduce((a, l) => a + l.amount, 0));
     }
     expect(losses).toBeGreaterThan(10);
+  });
+});
+
+describe("第2問：固定資産台帳と小問", () => {
+  it("固定資産台帳：各年度は 期首 − 償却 ＝ 期末 で次の年度の期首につながり、売却損益は売却の仕訳の差額。配点は10点", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const p = fixedAssetBookProblem(seededRand(seed));
+      expect(points(p)).toBe(10);
+      const [book, sale] = p.sheet;
+      let prevClose: number | null = null;
+      let prevAcc: number | null = null;
+      for (const r of book.rows) {
+        const [open, dep, close, accOpen, accClose] = [1, 2, 3, 4, 5].map((col) => num(p, r[col]));
+        expect(dep).toBeGreaterThan(0);
+        if (prevClose !== null) {
+          expect(open).toBe(prevClose);
+          expect(accOpen).toBe(prevAcc);
+          expect(open - dep).toBe(close);
+        }
+        expect(accClose - accOpen).toBe(dep);
+        expect(close).toBeGreaterThan(0);
+        prevClose = close;
+        prevAcc = accClose;
+      }
+      const amount = num(p, sale.rows[0][1]);
+      const kind = blankOf(p, sale.rows[0][2])!.answer;
+      const last = p.steps!.at(-1)!.answer;
+      const gain = last.credit.find((l) => l.account === "固定資産売却益")?.amount ?? 0;
+      const loss = last.debit.find((l) => l.account === "固定資産売却損")?.amount ?? 0;
+      expect(amount).toBe(gain + loss);
+      expect(kind).toBe(gain ? "益" : "損");
+      expect(isBalanced(last)).toBe(true);
+    }
+  });
+
+  it("小問：振替伝票と入金（出金）伝票を足すと取引全体の仕訳に戻る。配点は10点", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const p = mixedSmallProblem(seededRand(seed));
+      expect(points(p)).toBe(10);
+      const row = p.sheet[1].rows[0];
+      const dr = String(blankOf(p, row[0])!.answer);
+      const cr = String(blankOf(p, row[2])!.answer);
+      const amount = num(p, row[1]);
+      expect(num(p, row[3])).toBe(amount);
+      const whole = p.steps![0].answer;
+      // 取引全体の仕訳から、振替伝票の分を引いた残りは「現金と、伝票に書いた科目」の1組になる
+      const rest = new Map<string, number>();
+      for (const l of whole.debit) rest.set(l.account, (rest.get(l.account) ?? 0) + l.amount);
+      for (const l of whole.credit) rest.set(l.account, (rest.get(l.account) ?? 0) - l.amount);
+      rest.set(dr, (rest.get(dr) ?? 0) - amount);
+      rest.set(cr, (rest.get(cr) ?? 0) + amount);
+      const left = [...rest.entries()].filter(([, x]) => x !== 0);
+      expect(left.length, JSON.stringify(left)).toBe(2);
+      expect(left.map(([a]) => a)).toContain("現金");
+      expect(left.reduce((a, [, x]) => a + x, 0)).toBe(0);
+    }
   });
 });
