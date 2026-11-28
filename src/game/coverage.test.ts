@@ -23,9 +23,12 @@ import { blankLabel, isNumberCell, makeMock, mockFullParts } from "./training";
 import { EXAM_FORMATS } from "@/content/examFormats";
 import type { FillCell, FillProblem, GameState } from "./types";
 
-/** 表のセルを、空欄なら正解の値で読む */
-const value = (p: FillProblem, c: FillCell): number =>
-  typeof c === "string" ? parseAmount(c.replace("△", "")) : (p.blanks[c.blank].answer as number);
+/** 表のセルを、空欄なら正解の値で読む（何も書かない欄・選ぶ欄は 0） */
+const value = (p: FillProblem, c: FillCell): number => {
+  if (typeof c === "string") return parseAmount(c);
+  const a = p.blanks[c.blank].answer;
+  return typeof a === "number" ? a : 0;
+};
 const points = (p: FillProblem) => p.blanks.reduce((a, b) => a + b.points, 0);
 /** 空のセルは 0 として読む */
 const v = (p: FillProblem, c: FillCell) => (c === "" ? 0 : value(p, c));

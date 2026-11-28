@@ -275,7 +275,14 @@ export const setMockAnswer = (state: GameState, index: number, answer: Entry) =>
 export const setMockFill = (state: GameState, problem: number, blank: number, value: FillAnswer) =>
   updateMock(state, (m) => ({ ...m, fills: setAt(m.fills, problem, setAt(m.fills[problem], blank, value)) }));
 
+/** 何も書かないのが正解の欄（本番の答案用紙で、反対側の入力欄など） */
+export const isEmptyBlank = (b: FillBlank) => b.kind === "amount" && b.answer === "";
+
+/** 空欄の正解を文にする。何も書かない欄は、そう書く */
+export const blankAnswerText = (b: FillBlank) => (isEmptyBlank(b) ? "（何も書かない）" : fillText(b.answer));
+
 export function fillCorrect(blank: FillBlank, value: FillAnswer): boolean {
+  if (isEmptyBlank(blank)) return value === null || (typeof value === "string" && value.trim() === "");
   if (value === null) return false;
   if (blank.kind === "amount") return typeof value === "string" && value.trim() !== "" && parseAmount(value) === blank.answer;
   if (blank.kind === "select") return value === blank.answer;
@@ -347,7 +354,7 @@ export function startPractice(state: GameState, format: string, rand: Rand): Gam
     stepAnswer: null,
     fills: problem.blanks.map(() => null),
     // はじめはガイドつき（1欄ずつ、求め方を見ながら）
-    checks: problem.blanks.map(() => null),
+    checks: guideChecks(problem),
     results: null,
   };
   return { ...state, phase: { kind: "practice", practice } };
@@ -366,10 +373,12 @@ export function blankLabel(problem: FillProblem, blank: number): string {
     for (const [r, row] of t.rows.entries()) {
       const col = row.findIndex((c) => typeof c !== "string" && c.blank === blank);
       if (col < 0) continue;
-      const named = (c: FillCell) => typeof c === "string" && c !== "" && !isNumberCell(c);
+      // 科目名も選ぶ欄（「前払」家賃など）なら、その正解を行の名前にする
+      const text = (c: FillCell) => (typeof c === "string" ? c : problem.blanks[c.blank].kind === "select" ? String(problem.blanks[c.blank].answer) : "");
+      const named = (c: FillCell) => text(c) !== "" && !isNumberCell(text(c));
       // 行の名前は、左にある言葉（なければ右）。長すぎる文（取引の文など）なら行の番号
       const left = row.slice(0, col).reverse().find(named) ?? row.slice(col + 1).find(named);
-      let name = typeof left === "string" ? left : "";
+      let name = left === undefined ? "" : text(left);
       if (name.length > 16 && typeof row[0] === "string" && row[0]) name = row[0];
       const date = typeof row[0] === "string" && row[0].includes("/") && row[0] !== name ? `${row[0]} ` : "";
       const column = t.head?.[col] && t.head[col] !== "金額" ? `の${t.head[col]}` : "";
@@ -400,8 +409,11 @@ export const checkGuide = (state: GameState, value: FillAnswer) =>
 /** ガイドつき・なしを切り替える。切り替えたら答案は書き直し */
 export const setGuide = (state: GameState, on: boolean) =>
   updatePractice(state, (p) =>
-    p.results ? p : { ...p, fills: p.problem.blanks.map(() => null), checks: on ? p.problem.blanks.map(() => null) : undefined },
+    p.results ? p : { ...p, fills: p.problem.blanks.map(() => null), checks: on ? guideChecks(p.problem) : undefined },
   );
+
+/** ガイドの答え合わせの初め。何も書かない欄は、はじめから正解にしておく（1欄ずつ聞かない） */
+const guideChecks = (problem: FillProblem) => problem.blanks.map((b) => (isEmptyBlank(b) ? true : null));
 
 function updatePractice(state: GameState, f: (p: ProblemPractice) => ProblemPractice): GameState {
   return state.phase.kind === "practice" ? { ...state, phase: { kind: "practice", practice: f(state.phase.practice) } } : state;
@@ -509,7 +521,7 @@ export function recordFills(state: GameState, problem: FillProblem, results: boo
       if (before && !before.resolved) byKey.set(key, { ...before, resolved: true });
       return;
     }
-    const answer = fillText(b.answer);
+    const answer = blankAnswerText(b);
     byKey.set(key, { day: state.day, misses: (before?.misses ?? 0) + 1, format, key, label, ...(context && { context }), answer, given: fillText(given[i] ?? null), why: b.why ?? "" });
   });
   return { ...state, fillMistakes: [...byKey.values()] };

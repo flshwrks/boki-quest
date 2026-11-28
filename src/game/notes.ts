@@ -5,7 +5,7 @@ import { FORMAT_BY_ID } from "@/content/examFormats";
 import { LESSON_BY_ID } from "@/content/lessons";
 import { dateLabel } from "@/content/world";
 import { lessonOfTemplate, masteryOf } from "./logic";
-import { blankLabel, fillText, mistakeQuestion, mockFullParts, mockPartLabels, mockParts, mockScore, mockTitle } from "./training";
+import { blankAnswerText, blankLabel, fillText, isEmptyBlank, mistakeQuestion, mockFullParts, mockPartLabels, mockParts, mockScore, mockTitle } from "./training";
 import type { FillMistake, GameState, LessonId, Mistake, MockSession, Voucher } from "./types";
 
 /** 第1問（仕訳）の間違い。同じ問題文の間違いを1つにまとめる */
@@ -170,11 +170,13 @@ export function mockReportText(mock: MockSession): string {
     }
   }
   mock.problems.forEach((p, i) => {
-    out.push("", `## ${p.title}（${g.fills[i].filter(Boolean).length}/${p.blanks.length}欄正解）`);
+    // 何も書かない欄は数えない
+    const counted = p.blanks.flatMap((b, j) => (isEmptyBlank(b) ? [] : [g.fills[i][j]]));
+    out.push("", `## ${p.title}（${counted.filter(Boolean).length}/${counted.length}欄正解）`);
     const misses = p.blanks.flatMap((b, j) => (g.fills[i][j] ? [] : [{ b, j }]));
     if (misses.length === 0) out.push("- なし（全欄正解）");
     for (const { b, j } of misses) {
-      out.push(`- ${blankLabel(p, j)}${b.points === 0 ? "（配点なし）" : ""}：正解 ${fillText(b.answer)}／自分の答え ${fillText(mock.fills[i][j]) || "（空欄）"}`);
+      out.push(`- ${blankLabel(p, j)}${b.points === 0 ? "（配点なし）" : ""}：正解 ${blankAnswerText(b)}／自分の答え ${fillText(mock.fills[i][j]) || "（空欄）"}`);
       if (b.why) out.push(`  - 求め方：${plainWhy(b.why)}`);
     }
   });

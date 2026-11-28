@@ -5,11 +5,11 @@ import { type Entry, sideText } from "@/engine/journal";
 import { FORMAT_BY_ID } from "@/content/examFormats";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { blankLabel, blankOrder, fillCorrect, guideBlank, problemPassed, problemScore } from "@/game/training";
+import { blankAnswerText, blankLabel, blankOrder, fillCorrect, guideBlank, isEmptyBlank, problemPassed, problemScore } from "@/game/training";
 import type { FillAnswer, PracticeStep, ProblemPractice } from "@/game/types";
 import { Calculator, useCalcResults } from "./Calculator";
 import { MethodCard } from "./MethodCard";
-import { Blank, FillSheet, ProblemContext, SheetPreview, WrongBlanks, answerText, filled } from "./MockExamPanel";
+import { Blank, FillSheet, ProblemContext, SheetPreview, WrongBlanks, filled } from "./MockExamPanel";
 import { QuizCard } from "./Question";
 import { Trap, Why } from "./Why";
 import { Btn, EntryTable, Paper, Portrait, ProgressDots, QuitButton, Win, fmt } from "./ui";
@@ -88,7 +88,8 @@ function GuideBar({
   const { problem } = practice;
   const [draft, setDraft] = useState<FillAnswer>(null);
   const [why, setWhy] = useState(false);
-  const order = blankOrder(problem);
+  // 何も書かない欄はガイドで聞かないので、数えない
+  const order = blankOrder(problem).filter((i) => !isEmptyBlank(problem.blanks[i]));
 
   useEffect(() => {
     if (shown !== undefined) scrollToBlank(shown);
@@ -115,7 +116,7 @@ function GuideBar({
             </p>
             {last ? (
               <>
-                <p className={`mb-1 ${last.ok ? "text-ok" : "text-ng"}`}>{last.ok ? "◯ 正解！" : `✕ 正解は ${answerText(blank)}`}</p>
+                <p className={`mb-1 ${last.ok ? "text-ok" : "text-ng"}`}>{last.ok ? "◯ 正解！" : `✕ 正解は ${blankAnswerText(blank)}`}</p>
                 {blank.why && <Why text={blank.why} className="mb-2 text-sm" />}
                 <Btn
                   onClick={() => {

@@ -7,9 +7,10 @@ import { accountChoices } from "@/content/examChoices";
 import { FORMAT_BY_ID } from "@/content/examFormats";
 import {
   MOCK_QUESTIONS,
+  blankAnswerText,
   blankLabel,
-  fillText,
   blankOrder,
+  isEmptyBlank,
   mockFullParts,
   mockLeft,
   mockPartLabels,
@@ -32,8 +33,6 @@ import { Btn, Paper, Portrait, QuitButton, Win, fmt } from "./ui";
 
 export const filled = (v: FillAnswer) => (Array.isArray(v) ? v.length > 0 : !!v && v.trim() !== "");
 
-export const answerText = (b: FillBlank) => fillText(b.answer);
-
 /** 空欄ひとつ。採点後は自分の答えと正誤、間違いなら正解を出す */
 export function Blank({
   blank,
@@ -51,8 +50,9 @@ export function Blank({
 }) {
   const graded = result !== undefined && result !== null;
   const locked = graded || !onChange;
-  const mark = graded && <span className={result ? "text-[#1e7a46]" : "text-[#c0392b]"}>{result ? "◯" : "✕"}</span>;
-  const fix = graded && !result && <span className="block text-[11px] text-[#c0392b]">正解：{answerText(blank)}</span>;
+  // 何も書かない欄が合っていたら、印をつけない（答案じゅうが◯だらけにならないように）
+  const mark = graded && !(result && isEmptyBlank(blank)) && <span className={result ? "text-[#1e7a46]" : "text-[#c0392b]"}>{result ? "◯" : "✕"}</span>;
+  const fix = graded && !result && <span className="block text-[11px] text-[#c0392b]">正解：{blankAnswerText(blank)}</span>;
   if (blank.kind === "multi") {
     const chosen = Array.isArray(value) ? value : [];
     return (
@@ -95,7 +95,7 @@ export function Blank({
       </select>
     ) : (
       <input
-        inputMode="numeric"
+        inputMode={blank.signed ? "text" : "numeric"}
         value={typeof value === "string" ? value : ""}
         disabled={locked}
         onChange={(e) => onChange?.(e.target.value)}
@@ -435,9 +435,9 @@ export function MockExamPanel({
       const a = mock.answers[i];
       return !!a && !isEmptyEntry(a);
     }
-    return mock.fills[i - n].every(filled);
+    // 本番どおり何も書かない欄もあるので、全部埋まったかでは決めない（どの欄が空のままでよいかが分かってしまう）。1つでも書いたら解答済み
+    return mock.fills[i - n].some(filled);
   };
-  // 空欄が残っている大問も「未解答」に数える
   const unanswered = Array.from({ length: pages }, (_, i) => i).filter((i) => !answered(i)).length;
   const label = (i: number) => (i < n ? String(i + 1) : mock.problems[i - n].short);
 
@@ -484,7 +484,7 @@ export function WrongBlanks({ problem, results }: { problem: FillProblem; result
       <ul className="space-y-1">
         {wrong.map((b) => (
           <li key={b} className="rounded border border-white/20 p-2">
-            <span className="text-gold">{blankLabel(problem, b)}</span>（正解：{answerText(problem.blanks[b])}）{problem.blanks[b].points === 0 && <span className="text-xs opacity-70">配点なし</span>}
+            <span className="text-gold">{blankLabel(problem, b)}</span>（正解：{blankAnswerText(problem.blanks[b])}）{problem.blanks[b].points === 0 && <span className="text-xs opacity-70">配点なし</span>}
             {problem.blanks[b].why && <Why text={problem.blanks[b].why} className="mt-1 text-xs" />}
           </li>
         ))}

@@ -328,7 +328,10 @@ export interface FillBlank {
   /** amount：金額を入力／select：選択肢から1つ／multi：あてはまるものをすべて */
   kind: "amount" | "select" | "multi";
   options?: string[];
+  /** 金額の欄で "" なら「何も書かない」のが正解の欄（本番の答案用紙と同じく、どちらの側に書くかを自分で決めさせるため） */
   answer: number | string | string[];
+  /** 損失ならマイナス（△）で答える欄。入力欄で記号を打てるようにする */
+  signed?: boolean;
   points: number;
   /** この欄の求め方（問題の数字を使った説明）。ガイドつきの問題演習で見せる */
   why?: string;

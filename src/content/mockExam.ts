@@ -1,6 +1,6 @@
 // 模擬試験の第2問・第3問。数字は毎回変わり、答えは仕訳エンジンで計算する（手で答えを書かない）
 
-import { type AccountName, type Side, categoryOf, homeSide, inMasterOrder, statementLabel } from "@/engine/accounts";
+import { type AccountName, type Side, categoryOf, homeSide, inMasterOrder, opposite, statementLabel } from "@/engine/accounts";
 import { type Entry, entry, sumAmounts } from "@/engine/journal";
 import {
   type Pair,
@@ -42,23 +42,71 @@ function blanks() {
   return {
     cell,
     amount: (answer: number, prefix?: string, why?: string) => cell(true, answer, prefix, why),
+    /** 当期純利益の金額（損失ならマイナス）を答える欄 */
+    signed: (answer: number, why?: string) => add({ kind: "amount", answer, why, signed: true }),
+    /** 何も書かないのが正解の欄（配点なし）。本番の答案用紙と同じく両側に入力欄を置き、書く側を自分で決めさせる */
+    empty: (why: string) => add({ kind: "amount", answer: "", why }, undefined, false),
     /** 表の合計の欄。scored を渡さなければ配点なし */
     total: (x: number, scored = false) => cell(scored, x, undefined, `この列の金額をすべて足した合計${fmt(x)}円。借方と貸方の合計が一致することを確かめる。`),
-    select: (answer: string, options: string[], why?: string) => add({ kind: "select", answer, options, why }),
+    select: (answer: string, options: string[], why?: string, scored = true) => add({ kind: "select", answer, options, why }, undefined, scored),
     multi: (answer: string[], options: string[], why?: string) => add({ kind: "multi", answer, options, why }),
-    /** total 点を配点のある空欄になるべく均等に割り振る（端数は前の空欄から1点ずつ）。配点のある空欄が total より多いのは、作る側の誤り */
-    score(total: number): FillBlank[] {
+    /**
+     * total 点を配点のある空欄になるべく均等に割り振る（端数は前の空欄から1点ずつ）。
+     * 配点のある空欄が total より多いのは作る側の誤り。ただし thin を渡した表（決算整理事項の数が回ごとに変わる第3問）は、
+     * 表の上から下まで均等に間引いた total 個に1点ずつ配る
+     */
+    score(total: number, thin = false): FillBlank[] {
       const n = list.filter((b) => b.scored).length;
-      if (n > total) throw new Error(`配点のある空欄が${n}個あり、${total}点では1点ずつ配れない`);
-      const base = Math.floor(total / n);
-      const extra = total % n;
+      let points: (i: number) => number;
+      if (n <= total) {
+        const base = Math.floor(total / n);
+        points = (i) => base + (i < total % n ? 1 : 0);
+      } else if (thin) {
+        const picked = new Set(Array.from({ length: total }, (_, i) => Math.floor((i * n) / total)));
+        points = (i) => (picked.has(i) ? 1 : 0);
+      } else throw new Error(`配点のある空欄が${n}個あり、${total}点では1点ずつ配れない`);
       let k = 0;
-      return list.map(({ scored, ...b }) => (scored ? { ...b, points: base + (k++ < extra ? 1 : 0) } : b));
+      return list.map(({ scored, ...b }) => (scored ? { ...b, points: points(k++) } : b));
     },
   };
 }
 
+type Blanks = ReturnType<typeof blanks>;
+
 const sideName = (side: Side) => (side === "debit" ? "借方" : "貸方");
+
+const ACCRUAL_HEADS = ["前払", "未払", "未収", "前受"] as const;
+const ACCRUAL_WHY: Record<(typeof ACCRUAL_HEADS)[number], string> = {
+  前払: "先に払った翌期の分の費用なので「前払」（資産）。",
+  未払: "当期に負担する分なのに、まだ払っていないので「未払」（負債）。",
+  未収: "当期の収益なのに、まだ受け取っていないので「未収」（資産）。",
+  前受: "先に受け取った翌期の分の収益なので「前受」（負債）。",
+};
+
+/**
+ * 決算整理で出てくる「前払」「未払」「未収」「前受」で始まる科目は、本番の答案用紙と同じく頭の2文字を選ぶ欄にする。
+ * それ以外の科目（前払金・前受金も）は名前を印刷する
+ */
+function nameCell(b: Blanks, account: AccountName): FillCell {
+  const head = accrualHead(account);
+  if (!head) return account;
+  const rest = account.slice(head.length);
+  return b.select(account, ACCRUAL_HEADS.map((h) => h + rest), ACCRUAL_WHY[head]);
+}
+
+/** 頭を選ばせる科目なら、その頭（前払金・前受金・未払金・未収入金は期中の取引の科目なので除く） */
+const accrualHead = (account: AccountName) =>
+  ["前払金", "前受金", "未払金", "未収入金"].includes(account) ? undefined : ACCRUAL_HEADS.find((h) => account.startsWith(h));
+
+const NET_LABELS = ["当期純利益", "当期純損失"];
+
+/** 当期純利益か当期純損失かを選ぶ欄（本番の「当期純（　）」） */
+const netLabel = (b: Blanks, net: number) =>
+  b.select(
+    net >= 0 ? "当期純利益" : "当期純損失",
+    NET_LABELS,
+    net >= 0 ? "収益の合計が費用の合計より多いので、当期純利益。" : "費用の合計が収益の合計より多いので、当期純損失。損失の年もある。",
+  );
 
 /** 求め方に、つまずきやすい点を付ける。「⚠ 」から後ろは画面で目立たせて出す（components/Why.tsx） */
 const withTrap = (why: string, ...traps: (string | false | undefined)[]) =>
@@ -723,6 +771,221 @@ export function allowanceLedgerProblem(rand: Rand): FillProblem {
   );
 }
 
+/** T字の勘定。左右の行を横に並べ、最後に左右の合計の行（入力欄・配点なし）をつける */
+function tAccount(b: Blanks, title: string, left: FillCell[][], right: FillCell[][], total: number): FillTable {
+  const none: FillCell[] = ["", "", ""];
+  return {
+    title,
+    head: ["日付", "摘要", "金額", "日付", "摘要", "金額"],
+    rows: [
+      ...Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [...(left[i] ?? none), ...(right[i] ?? none)]),
+      ["", "", b.total(total), "", "", b.total(total)],
+    ],
+  };
+}
+
+/**
+ * 損益・利益準備金・繰越利益剰余金：株主総会での剰余金の配当と、決算の損益振替。
+ * 売上原価（仕入勘定で計算）と法人税等は資料から自分で出す。4回に1回ほどは損失の年（損益勘定の貸方から繰越利益剰余金へ）
+ */
+export function equityLedgerProblem(rand: Rand): FillProblem {
+  const k = amt(rand, 10000);
+  const opening = k(60, 150);
+  const purchases = k(800, 1400);
+  const ending = k(80, 180);
+  const cogs = opening + purchases - ending;
+  const other = k(250, 500);
+  const fee = k(20, 80);
+  const loss = rand() < 0.25;
+  const pretax = loss ? -k(5, 40) : k(40, 150);
+  const sales = pretax + cogs + other - fee;
+  const tax = loss ? 0 : (pretax * 30) / 100;
+  const net = pretax - tax;
+  const dividend = k(10, 30);
+  const reserve = dividend / 10;
+  const reserveOpen = k(20, 60);
+  const retainedOpen = dividend + reserve + k(10, 50) + (loss ? -net : 0);
+  const retainedEnd = retainedOpen - dividend - reserve + net;
+  const day = `6/${ri(rand, 20, 28)}`;
+  const dayText = `${day.replace("/", "月")}日`;
+  const pretaxText = `${fmt(sales)} ＋ ${fmt(fee)} − ${fmt(cogs)} − ${fmt(other)} = ${fmt(pretax)}円`;
+  const b = blanks();
+  const opts = ["前期繰越", "次期繰越", "損益", "仕入", "売上", "未払配当金", "利益準備金", "繰越利益剰余金", TAX];
+  const sel = (answer: string, why: string, scored = false) => b.select(answer, opts, why, scored);
+  const toRetained = sel(
+    "繰越利益剰余金",
+    loss
+      ? "損益勘定の差額（当期純損失）は、繰越利益剰余金に振り替えて締め切る（（借）繰越利益剰余金／（貸）損益）。損失なので損益勘定の貸方に書く。"
+      : "損益勘定の差額（当期純利益）は、繰越利益剰余金に振り替えて締め切る（（借）損益／（貸）繰越利益剰余金）。",
+    true,
+  );
+  const netWhy = loss
+    ? withTrap(
+        `費用の合計（仕入${fmt(cogs)} ＋ その他の費用${fmt(other)}）− 収益の合計（売上${fmt(sales)} ＋ 受取手数料${fmt(fee)}）= ${fmt(-net)}円の損失。`,
+        "損失のときは法人税等を計上しない。損益勘定は貸方が足りないので、貸方に繰越利益剰余金を書いて左右をそろえる。",
+      )
+    : withTrap(
+        `税引前当期純利益${fmt(pretax)}円 − 法人税等${fmt(tax)}円 = ${fmt(net)}円。損益勘定の左右の合計（${fmt(sales + fee)}円）がこれでそろう。`,
+        "配当金や利益準備金は損益勘定に書かない。配当は株主総会で決める繰越利益剰余金の使いみちで、費用ではない。",
+      );
+  const cogsCell = b.amount(
+    cogs,
+    undefined,
+    withTrap(
+      `仕入勘定で計算した売上原価：期首${fmt(opening)} ＋ 当期の仕入${fmt(purchases)} − 期末${fmt(ending)} = ${fmt(cogs)}円。`,
+      `期末商品棚卸高${fmt(ending)}円をそのまま書かない。損益勘定に振り替えるのは、仕入勘定で出した売上原価。`,
+    ),
+  );
+  const pl = tAccount(
+    b,
+    "損益",
+    [
+      ["3/31", "仕入", cogsCell],
+      ["〃", "その他の費用", fmt(other)],
+      ...(loss
+        ? []
+        : [
+            [
+              "〃",
+              sel(TAX, "法人税等の勘定の残高を、損益勘定の借方に振り替える（（借）損益／（貸）法人税等）。"),
+              b.amount(
+                tax,
+                undefined,
+                withTrap(
+                  `税引前当期純利益は、損益勘定の収益 − 費用（法人税等の前）：${pretaxText}。× 30% = ${fmt(tax)}円。`,
+                  "売上原価を出してから計算する。仕入勘定の残高（整理前）のまま引くと、利益がずれる。",
+                ),
+              ),
+            ],
+            ["〃", toRetained, b.amount(net, undefined, netWhy)],
+          ]),
+    ],
+    [
+      ["3/31", "売上", fmt(sales)],
+      ["〃", "受取手数料", fmt(fee)],
+      ...(loss ? [["〃", toRetained, b.amount(-net, undefined, netWhy)]] : []),
+    ],
+    loss ? cogs + other : sales + fee,
+  );
+  const reserveSheet = tAccount(
+    b,
+    "利益準備金",
+    [
+      [
+        "3/31",
+        sel("次期繰越", "期末の残高は「次期繰越」として借方に書いて締め切る（利益準備金は純資産なので、残高は貸方にある）。"),
+        b.amount(reserveOpen + reserve, undefined, `前期繰越${fmt(reserveOpen)}円 ＋ 積立て${fmt(reserve)}円 = ${fmt(reserveOpen + reserve)}円。`),
+      ],
+    ],
+    [
+      ["4/1", "前期繰越", fmt(reserveOpen)],
+      [
+        day,
+        sel("繰越利益剰余金", "株主総会の仕訳（借）繰越利益剰余金／（貸）未払配当金・利益準備金。利益準備金の貸方に書くので、摘要は相手の科目「繰越利益剰余金」。", loss),
+        b.amount(reserve, undefined, `株主総会で決めた利益準備金の積立て${fmt(reserve)}円。`),
+      ],
+    ],
+    reserveOpen + reserve,
+  );
+  const fromPl = sel(
+    "損益",
+    loss ? "決算の仕訳（借）繰越利益剰余金／（貸）損益。繰越利益剰余金の借方に書くので、摘要は相手の科目「損益」。" : "決算の仕訳（借）損益／（貸）繰越利益剰余金。繰越利益剰余金の貸方に書くので、摘要は相手の科目「損益」。",
+    true,
+  );
+  const plAmount = b.amount(Math.abs(net), undefined, `損益勘定で出した当期純${loss ? "損失" : "利益"}${fmt(Math.abs(net))}円。`);
+  const retainedSheet = tAccount(
+    b,
+    "繰越利益剰余金",
+    [
+      [day, "未払配当金", fmt(dividend)],
+      ["〃", sel("利益準備金", "株主総会の仕訳の相手の科目。配当金のほかに、利益準備金の積立ての分も繰越利益剰余金から減る。"), b.amount(reserve, undefined, `利益準備金の積立て${fmt(reserve)}円。`)],
+      ...(loss ? [["3/31", fromPl, plAmount]] : []),
+      [
+        "3/31",
+        sel("次期繰越", "期末の残高は「次期繰越」として借方に書いて締め切る。"),
+        b.amount(
+          retainedEnd,
+          undefined,
+          withTrap(
+            `前期繰越${fmt(retainedOpen)} − 配当金${fmt(dividend)} − 利益準備金${fmt(reserve)} ${loss ? "−" : "＋"} 当期純${loss ? "損失" : "利益"}${fmt(Math.abs(net))} = ${fmt(retainedEnd)}円。`,
+            "左右の合計が一致するように、差額で求める。",
+          ),
+        ),
+      ],
+    ],
+    [["4/1", "前期繰越", fmt(retainedOpen)], ...(loss ? [] : [["3/31", fromPl, plAmount]])],
+    loss ? retainedOpen : retainedOpen + net,
+  );
+  return ledgerProblemOf(
+    [
+      `${FISCAL}の、純資産と決算に関する資料は次のとおりである。`,
+      `${dayText}：株主総会で、繰越利益剰余金を財源として次のとおり配当等を行うことを決議した（配当金の支払いは翌月以降）。配当金：${fmt(dividend)}円　利益準備金の積立て：${fmt(reserve)}円`,
+      `3月31日：決算を行った。売上原価は仕入勘定で算定する。期首商品棚卸高${fmt(opening)}円、決算整理前の仕入勘定の残高${fmt(purchases)}円、期末商品棚卸高${fmt(ending)}円。「その他の費用」は、仕入と法人税等以外の費用をまとめたものである。`,
+      "税引前当期純利益の30％を法人税、住民税及び事業税として計上する（税引前当期純損失のときは計上しない）。収益と費用は損益勘定に振り替え、損益勘定の差額は繰越利益剰余金勘定に振り替える。",
+    ],
+    [pl, reserveSheet, retainedSheet],
+    b,
+    [
+      {
+        text: `${dayText}：株主総会で、配当金${fmt(dividend)}円と利益準備金の積立て${fmt(reserve)}円を決議した。`,
+        answer: entry(
+          [["繰越利益剰余金", dividend + reserve]],
+          [
+            ["未払配当金", dividend],
+            ["利益準備金", reserve],
+          ],
+        ),
+        note: "配当金はまだ払っていないので未払配当金（負債）。",
+        trap: "配当は繰越利益剰余金の使いみちで、費用ではない。だから損益勘定には出てこない。",
+      },
+      {
+        label: "売上原価①",
+        text: "3月31日（決算）：期首商品を仕入勘定に振り替える。",
+        answer: flow("仕入", "繰越商品", opening),
+        note: `期首の在庫${fmt(opening)}円を仕入に足す（しーくり）。`,
+      },
+      {
+        label: "売上原価②",
+        text: "3月31日（決算）：期末商品を仕入勘定から繰越商品に振り替える。",
+        answer: flow("繰越商品", "仕入", ending),
+        note: `仕入勘定の残高 ＝ ${fmt(opening)} ＋ ${fmt(purchases)} − ${fmt(ending)} = ${fmt(cogs)}円が売上原価。`,
+        trap: `損益勘定に書く仕入は、この売上原価${fmt(cogs)}円。資料の期末商品棚卸高や、整理前の仕入勘定の残高ではない。`,
+      },
+      {
+        text: "3月31日（決算）：収益の勘定（売上・受取手数料）を損益勘定に振り替える。",
+        answer: entry(
+          [
+            ["売上", sales],
+            ["受取手数料", fee],
+          ],
+          [["損益", sales + fee]],
+        ),
+      },
+      {
+        text: "3月31日（決算）：仕入勘定の残高（売上原価）を損益勘定に振り替える。（その他の費用の振替は省略）",
+        answer: flow("損益", "仕入", cogs),
+      },
+      ...(loss
+        ? []
+        : [
+            {
+              text: "3月31日（決算）：税引前当期純利益の30％を法人税等として計上する（相手は未払法人税等とする）。",
+              answer: flow(TAX, "未払法人税等", tax),
+              note: `税引前当期純利益 ＝ ${pretaxText}。× 30% = ${fmt(tax)}円。`,
+            },
+            { text: "3月31日（決算）：法人税等を損益勘定に振り替える。", answer: flow("損益", TAX, tax) },
+          ]),
+      {
+        text: `3月31日（決算）：損益勘定の差額（当期純${loss ? "損失" : "利益"}）を繰越利益剰余金勘定に振り替える。`,
+        answer: loss ? flow("繰越利益剰余金", "損益", -net) : flow("損益", "繰越利益剰余金", net),
+        trap: loss
+          ? "損失のときは、繰越利益剰余金が減る（借方）。損益勘定は貸方に書いて締め切る。"
+          : `振り替えるのは法人税等を引いたあとの${fmt(net)}円。税引前の${fmt(pretax)}円ではない。`,
+      },
+    ],
+  );
+}
+
 // ───────── 第2問(2) 補助簿の選択 ─────────
 
 export const SUB_BOOKS = [
@@ -971,7 +1234,7 @@ function closingCase(rand: Rand): ClosingCase {
 
   // 1. 未処理事項（本番では決算整理事項の前に出ることが多い）
   const pending = rand();
-  if (pending < 0.35) {
+  if (pending < 0.25) {
     const paid = 10000 * ri(rand, 3, 9);
     receivableEnd -= paid;
     items.push(`得意先から売掛金${fmt(paid)}円が普通預金口座に振り込まれていたが、未処理であった。`);
@@ -982,6 +1245,15 @@ function closingCase(rand: Rand): ClosingCase {
     );
     receivableCuts.push(`決算整理事項${items.length}の振込${fmt(paid)}円`);
     focus.add("普通預金").add("売掛金");
+  } else if (pending < 0.45) {
+    const paid = 10000 * ri(rand, 3, 9);
+    items.push(`普通預金口座から買掛金${fmt(paid)}円を支払ったが、この取引の記帳がまだ行われていない。`);
+    post(
+      flow("買掛金", "普通預金", paid),
+      "記帳していなかった支払いを、まず正しく記帳する。買掛金が減り（借方）、普通預金が減る（貸方）。",
+      `整理後の試算表では、普通預金も買掛金も「試算表の金額 − ${fmt(paid)}円」の1つの数字にする。借方と貸方の両方に金額を書かない（1行に書く金額は1つだけ）。`,
+    );
+    focus.add("普通預金").add("買掛金");
   } else if (pending < 0.7) {
     const advance = 10000 * ri(rand, 3, 6);
     const spent = advance - 1000 * ri(rand, 2, 9);
@@ -1146,8 +1418,9 @@ function closingCase(rand: Rand): ClosingCase {
     `${newTrap}試算表の減価償却累計額（建物${fmt(c.建物減価償却累計額)}円・備品${fmt(c.備品減価償却累計額)}円）は、前期までに償却した合計。今年の償却費の計算には使わず、取得原価（試算表の建物・備品の金額）÷ 耐用年数で計算する。`,
   );
   focus.add("建物減価償却累計額");
-  // 8. 郵便切手の未使用分
-  if (rand() < 0.5) {
+  // 8. 郵便切手・収入印紙の未使用分
+  const storage = rand();
+  if (storage < 0.3) {
     const stamps = 1000 * ri(rand, 2, 8);
     items.push(`購入時に通信費として処理した郵便切手のうち、${fmt(stamps)}円分が未使用である。`);
     post(
@@ -1156,6 +1429,16 @@ function closingCase(rand: Rand): ClosingCase {
       `買ったときに全額を通信費にしているので、試算表の通信費には未使用の${fmt(stamps)}円も入っている。その分を通信費から引く（通信費は減る＝貸方）。`,
     );
     focus.add("通信費").add("貯蔵品");
+  } else if (storage < 0.6) {
+    const unusedStamps = 1000 * ri(rand, 3, 12);
+    d.租税公課 = 1000 * ri(rand, 60, 150);
+    items.push(`購入時に費用処理していた収入印紙の未使用高が${fmt(unusedStamps)}円あるため、貯蔵品へ振り替える。`);
+    post(
+      entry([["貯蔵品", unusedStamps]], [["租税公課", unusedStamps]]),
+      "収入印紙は、買ったときに租税公課（費用）にしている。未使用の分はまだ使える資産なので、租税公課から差し引いて貯蔵品にする。",
+      `収入印紙の費用は租税公課（通信費ではない。通信費は切手・はがき）。整理後の租税公課は ${fmt(d.租税公課)} − ${fmt(unusedStamps)} = ${fmt(d.租税公課 - unusedStamps)}円の1つの数字で、貸方に${fmt(unusedStamps)}円を書くのではない。`,
+    );
+    focus.add("租税公課").add("貯蔵品");
   }
   // 9. 消費税（税抜方式）
   if (rand() < 0.6) {
@@ -1175,6 +1458,43 @@ function closingCase(rand: Rand): ClosingCase {
       "問題文に金額は書かれていない。試算表の仮払消費税（借方）と仮受消費税（貸方）の金額を使い、それぞれ反対側に書いて消す。差額は国に納める分なので、未払消費税（負債）。",
     );
     focus.add("未払消費税");
+  }
+  // 9'. 家賃の前払い（試算表の支払家賃が13か月分）
+  if (rand() < 0.4) {
+    const rentMonth = 1000 * ri(rand, 20, 50);
+    d.支払家賃 = rentMonth * 13;
+    items.push("支払家賃の残高は13か月分であるため、1か月分を前払計上する。");
+    post(
+      entry([["前払家賃", rentMonth]], [["支払家賃", rentMonth]]),
+      `1か月分は ${fmt(d.支払家賃)} ÷ 13 = ${fmt(rentMonth)}円。翌期の分なので、支払家賃から差し引いて前払家賃（資産）にする。`,
+      `整理後の支払家賃は ${fmt(d.支払家賃)} − ${fmt(rentMonth)} = ${fmt(d.支払家賃 - rentMonth)}円（12か月分）。前払にする金額は13か月分の全額ではなく、1か月分だけ。`,
+    );
+    focus.add("支払家賃").add("前払家賃");
+  }
+  // 9''. 手数料の前受け（期中に1年分を受け取った）か未収
+  const feeCase = rand();
+  if (feeCase < 0.35) {
+    const fm = pick(rand, [10, 11, 12, 1, 2, 3]);
+    const feeMonth = 1000 * ri(rand, 3, 9);
+    const earned = monthsToMarch(fm);
+    c.受取手数料 = feeMonth * 12;
+    const ahead = feeMonth * (12 - earned);
+    items.push(`受取手数料は、全額が当期の${fm}月1日に向こう1年分の手数料を受け取ったものである。前受額を月割で計上する。`);
+    post(
+      entry([["受取手数料", ahead]], [["前受手数料", ahead]]),
+      `1年分${fmt(c.受取手数料)}円のうち、当期の分は${fm}月〜3月の${earned}か月だけ。残りの${12 - earned}か月分 ${fmt(feeMonth)} × ${12 - earned} = ${fmt(ahead)}円は翌期の分なので、前受手数料（負債）にする。`,
+      `先に受け取ったのは「前受」（未収ではない。未収は、まだ受け取っていないとき）。整理後の受取手数料は ${fmt(c.受取手数料)} − ${fmt(ahead)} = ${fmt(c.受取手数料 - ahead)}円の1つの数字で、借方に${fmt(ahead)}円を書くのではない。`,
+    );
+    focus.add("受取手数料").add("前受手数料");
+  } else if (feeCase < 0.6) {
+    const due = 1000 * ri(rand, 5, 20);
+    items.push(`手数料の未収分が${fmt(due)}円ある。`);
+    post(
+      entry([["未収手数料", due]], [["受取手数料", due]]),
+      `まだ受け取っていないが、当期の収益なので受取手数料に${fmt(due)}円を足し、未収手数料（資産）にする。`,
+      `受け取っていない分は「未収」（前受ではない）。整理後の受取手数料は ${fmt(c.受取手数料)} + ${fmt(due)} = ${fmt(c.受取手数料 + due)}円。`,
+    );
+    focus.add("受取手数料").add("未収手数料");
   }
   // 10. 保険料の前払い
   const prepaid = (premium * (pm - 4)) / 12;
@@ -1239,28 +1559,32 @@ function closingCase(rand: Rand): ClosingCase {
     focus.add("受取家賃").add("未収家賃");
   }
 
-  // 税引前当期純利益がほどよい額になるよう、売上を決める
+  // 税引前当期純利益がほどよい額になるよう、売上を決める。4回に1回ほどは損失の年（本番でも当期純損失を答えさせる問題が出る）
   const pretaxWithoutSales = statements([entry(linesOf(d), linesOf({ ...c, 売上: 0 })), ...adj()]).netIncome;
-  const target = 10000 * ri(rand, 30, 120);
+  const loss = rand() < 0.25;
+  const target = loss ? -10000 * ri(rand, 3, 40) : 10000 * ri(rand, 30, 120);
   c.売上 = target - pretaxWithoutSales;
-  // 13. 法人税等（中間納付は仮払法人税等）
-  const tax = (target * 30) / 100;
-  d.仮払法人税等 = 1000 * Math.floor((tax * ri(rand, 30, 60)) / 100 / 1000);
-  items.push("法人税、住民税及び事業税として、税引前当期純利益の30％を計上する。なお、中間納付額は仮払法人税等で処理している。");
-  post(
-    entry(
-      [["法人税、住民税及び事業税", tax]],
-      [
-        ["仮払法人税等", d.仮払法人税等],
-        ["未払法人税等", tax - d.仮払法人税等],
-      ],
-    ),
-    `ほかの決算整理をすべて済ませると、税引前当期純利益は${fmt(target)}円（収益 − 費用）。× 30% = ${fmt(tax)}円。中間納付の${fmt(d.仮払法人税等)}円を差し引いた${fmt(tax - d.仮払法人税等)}円が未払法人税等。`,
-    `税引前当期純利益は、表（試算表）の収益 − 費用ではない。ここまでの決算整理（売上原価・減価償却・経過勘定など）をすべて反映したあとの金額で計算するので、法人税等はいちばん最後に処理する。また、法人税等${fmt(tax)}円の全額を未払にせず、払い済みの仮払法人税等${fmt(d.仮払法人税等)}円を差し引く。`,
-  );
+  // 繰越利益剰余金は、損失を引いてもプラスに残る額にする
+  c.繰越利益剰余金 = 10000 * ri(rand, 10, 60) + (loss ? -target : 0);
+  // 13. 法人税等（中間納付は仮払法人税等）。損失の年は計上しない
+  if (!loss) {
+    const tax = (target * 30) / 100;
+    d.仮払法人税等 = 1000 * Math.floor((tax * ri(rand, 30, 60)) / 100 / 1000);
+    items.push("法人税、住民税及び事業税として、税引前当期純利益の30％を計上する。なお、中間納付額は仮払法人税等で処理している。");
+    post(
+      entry(
+        [["法人税、住民税及び事業税", tax]],
+        [
+          ["仮払法人税等", d.仮払法人税等],
+          ["未払法人税等", tax - d.仮払法人税等],
+        ],
+      ),
+      `ほかの決算整理をすべて済ませると、税引前当期純利益は${fmt(target)}円（収益 − 費用）。× 30% = ${fmt(tax)}円。中間納付の${fmt(d.仮払法人税等)}円を差し引いた${fmt(tax - d.仮払法人税等)}円が未払法人税等。`,
+      `税引前当期純利益は、表（試算表）の収益 − 費用ではない。ここまでの決算整理（売上原価・減価償却・経過勘定など）をすべて反映したあとの金額で計算するので、法人税等はいちばん最後に処理する。また、法人税等${fmt(tax)}円の全額を未払にせず、払い済みの仮払法人税等${fmt(d.仮払法人税等)}円を差し引く。`,
+    );
+  }
 
   // 貸借の差を普通預金で埋める（少なすぎるときは、資本金を増やした会社にする）
-  c.繰越利益剰余金 = 10000 * ri(rand, 10, 60);
   const sum = (x: typeof d) => linesOf(x).reduce((a, [, v]) => a + v, 0);
   d.普通預金 = 0;
   d.普通預金 = sum(c) - sum(d);
@@ -1298,14 +1622,22 @@ export function closingProblem(rand: Rand): FillProblem {
   const revenue = sumAmounts(s.revenues);
   const expense = sumAmounts(s.expenses);
 
-  // 損益計算書（勘定式）：左に費用と当期純利益、右に収益。問題は必ず黒字になるように作ってある
+  // 損益計算書（勘定式）：左に費用、右に収益。当期純利益は左（費用の側）、当期純損失は右（収益の側）に書いて左右をそろえる
+  const net = s.netIncome;
   const left: FillCell[][] = s.expenses.map((r) => [statementLabel(r.account), cell(r.account, r.amount)]);
-  left.push([
-    "当期純利益",
-    b.amount(s.netIncome, undefined, `収益の合計${fmt(revenue)}円 − 費用の合計${fmt(expense)}円 = ${fmt(s.netIncome)}円。左右の合計をそろえるため、費用の側（左）に書く。`),
-  ]);
   const right: FillCell[][] = s.revenues.map((r) => [statementLabel(r.account), cell(r.account, r.amount)]);
-  const plTotal = sumAmounts(s.revenues);
+  const netRow: FillCell[] = [
+    netLabel(b, net),
+    b.amount(
+      Math.abs(net),
+      undefined,
+      net >= 0
+        ? `収益の合計${fmt(revenue)}円 − 費用の合計${fmt(expense)}円 = ${fmt(net)}円。左右の合計をそろえるため、費用の側（左）に書く。`
+        : `費用の合計${fmt(expense)}円 − 収益の合計${fmt(revenue)}円 = ${fmt(-net)}円の損失。損失は左右の合計をそろえるため、収益の側（右）に書く。`,
+    ),
+  ];
+  (net >= 0 ? left : right).push(netRow);
+  const plTotal = Math.max(revenue, expense);
 
   // 貸借対照表（勘定式）：控除科目は、差し引く資産のすぐ下に「△」で書く
   // 受取手形と売掛金の両方があれば、貸倒引当金は残高の割合でそれぞれの下に分かれる（contrasUnder）
@@ -1337,7 +1669,9 @@ export function closingProblem(rand: Rand): FillProblem {
             b.amount(
               retainedEarnings(s),
               undefined,
-              `試算表の繰越利益剰余金${fmt(e.amount)}円 ＋ 当期純利益${fmt(s.netIncome)}円 = ${fmt(retainedEarnings(s))}円（当期のもうけが純資産に加わる）。`,
+              net >= 0
+                ? `試算表の繰越利益剰余金${fmt(e.amount)}円 ＋ 当期純利益${fmt(net)}円 = ${fmt(retainedEarnings(s))}円（当期のもうけが純資産に加わる）。`
+                : `試算表の繰越利益剰余金${fmt(e.amount)}円 − 当期純損失${fmt(-net)}円 = ${fmt(retainedEarnings(s))}円（損失の分だけ純資産が減る）。`,
             ),
           ]
         : [e.account, cell(e.account, e.amount)],
@@ -1364,7 +1698,7 @@ export function closingProblem(rand: Rand): FillProblem {
         rows: [...zip(assets, claims), ["", b.total(bsTotal), "", b.total(bsTotal)]],
       },
     ],
-    blanks: b.score(35),
+    blanks: b.score(35, true),
     steps,
   };
 }
@@ -1375,22 +1709,31 @@ function zip(left: FillCell[][], right: FillCell[][]): FillCell[][] {
 }
 
 /**
- * 残高試算表の表（借方・勘定科目・貸方）。blank を渡すと、金額と合計をすべて空欄にする
- * （配点は focus の科目だけ。本番の答案用紙と同じ）。why はその欄の求め方
+ * 残高試算表の表（借方・勘定科目・貸方）。blank を渡すと、本番の答案用紙と同じく金額と合計をすべて入力欄にする。
+ * どの行も借方・貸方の両方に入力欄があり、残高のある側に1つだけ書く（反対側は何も書かないのが正解）。
+ * 配点は focus の科目だけ。why はその欄の求め方
  */
 function trialTable(
   title: string,
   entries: Entry[],
-  blank?: { b: ReturnType<typeof blanks>; focus: Set<AccountName>; why: (account: AccountName) => string },
+  blank?: { b: Blanks; focus: Set<AccountName>; why: (account: AccountName) => string },
 ): FillTable {
   const tb = trialBalance(entries);
-  const show = (a: AccountName, x: number): FillCell => (!x ? "" : blank ? blank.b.cell(blank.focus.has(a), x, undefined, blank.why(a)) : fmt(x));
   const total = trialBalanceTotals(tb).debit;
-  const sum = (): FillCell => (blank ? blank.b.total(total) : fmt(total));
+  const head = ["借方", "勘定科目", "貸方"];
+  if (!blank) {
+    const show = (x: number) => (x ? fmt(x) : "");
+    return { title, head, rows: [...tb.map((r) => [show(r.debit), r.account, show(r.credit)]), [fmt(total), "合計", fmt(total)]] };
+  }
+  const { b, focus, why } = blank;
+  const side = (r: (typeof tb)[number], s: Side): FillCell =>
+    r[s]
+      ? b.cell(focus.has(r.account), r[s], undefined, why(r.account))
+      : b.empty(`${r.account}の残高は${sideName(opposite(s))}にあるので、${sideName(s)}には何も書かない。決算整理の金額を反対側に書き足さず、足し引きした結果を1つだけ書く。`);
   return {
     title,
-    head: ["借方", "勘定科目", "貸方"],
-    rows: [...tb.map((r) => [show(r.account, r.debit), r.account, show(r.account, r.credit)]), [sum(), "合計", sum()]],
+    head,
+    rows: [...tb.map((r) => [side(r, "debit"), nameCell(b, r.account), side(r, "credit")]), [b.total(total), "合計", b.total(total)]],
   };
 }
 
@@ -1405,11 +1748,34 @@ export function trialAfterProblem(rand: Rand): FillProblem {
     title: "第3問 決算整理後残高試算表",
     short: "第3問",
     lesson: "closing",
-    lead: [`次の決算整理前残高試算表と決算整理事項にもとづいて、${FISCAL}の決算整理後残高試算表の空欄を埋め、当期純利益を答えなさい。`],
+    lead: [
+      `次の決算整理前残高試算表と決算整理事項にもとづいて、${FISCAL}の決算整理後残高試算表を完成させ、当期純利益または当期純損失の金額を答えなさい。`,
+      "当期純損失の場合は、金額の前に△（またはマイナス）をつけること。",
+    ],
     given: [trialTable("決算整理前残高試算表", [trial])],
     items,
-    sheet: [sheet, { title: "当期純利益", head: ["", "金額"], rows: [["当期純利益", b.amount(net, undefined, `収益の合計${fmt(sumAmounts(st.revenues))}円 − 費用の合計${fmt(sumAmounts(st.expenses))}円 = ${fmt(net)}円。`)]] }],
-    blanks: b.score(35),
+    sheet: [
+      sheet,
+      {
+        title: "当期純利益または当期純損失",
+        head: ["", "金額"],
+        rows: [
+          [
+            "当期純利益（損失なら△）",
+            b.signed(
+              net,
+              net >= 0
+                ? `収益の合計${fmt(sumAmounts(st.revenues))}円 − 費用の合計${fmt(sumAmounts(st.expenses))}円 = ${fmt(net)}円。`
+                : withTrap(
+                    `収益の合計${fmt(sumAmounts(st.revenues))}円 − 費用の合計${fmt(sumAmounts(st.expenses))}円 = △${fmt(-net)}円（当期純損失）。`,
+                    "費用のほうが多ければ損失。金額の前に△（マイナス）をつけて答える。",
+                  ),
+            ),
+          ],
+        ],
+      },
+    ],
+    blanks: b.score(35, true),
     steps,
   };
 }
@@ -1698,11 +2064,26 @@ export const THEORY: [string, string, string][] = [
   ["売掛金元帳", "得意先ごとに売掛金の増減を記録する補助簿を（　）という。得意先元帳ともいう。", "買掛金元帳とのちがい：得意先（売った相手）ごと＝売掛金元帳、仕入先ごと＝買掛金元帳。"],
   ["資本的支出", "建物の価値を高めたり耐用年数を延ばしたりする支出を（　）といい、建物の取得原価に加える。", "修繕費とのちがい：元の状態に戻すだけなら修繕費（費用）、価値を高めたり長持ちさせたりするなら資本的支出（建物に加える）。"],
   ["償却債権取立益", "前期以前に貸倒れとして処理した債権を回収したときは、（　）勘定で処理する。", "貸倒引当金戻入とのちがい：戻入は、決算で引当金が多すぎたときの処理。前期以前に貸倒れにした債権を回収したら償却債権取立益。"],
+  ["評価勘定", "貸倒引当金は、受取手形や売掛金から差し引いてその金額を正しく表すための（　）である。", "収益や負債ではない。資産の金額を間接的に減らす勘定で、減価償却累計額も同じなかま。"],
+  ["当期純利益", "企業の経営活動の結果、期末の資本（純資産）が期首の資本より大きくなったときの差額を（　）という。", "収益とのちがい：収益は資本を増やす原因の一つ一つ（売上など）。期首と期末の資本の差額そのものが当期純利益。"],
+  ["費用", "仕入・給料・広告宣伝費など、経営活動の結果として資本（純資産）が減少する原因を（　）という。", "負債とのちがい：負債は返す義務。資本を減らす原因の一つ一つが費用。"],
+  ["収益", "売上や受取手数料など、経営活動の結果として資本（純資産）が増加する原因を（　）という。", "資本金とのちがい：資本金は株主からの出資。経営活動で資本を増やす原因の一つ一つが収益。"],
+  ["繰越利益剰余金", "株式会社の資本（純資産）は、株主からの出資額を表す資本金と、経営活動で得た利益のうち会社に残っている額を表す（　）などに区別して表す。", "資本金とのちがい：資本金は株主から払い込まれた元手。もうけを積み上げた分は繰越利益剰余金。"],
+  ["貸借対照表", "一定時点（期末）における企業の財政状態を表す報告書を（　）という。", "損益計算書とのちがい：損益計算書は一定期間の経営成績（もうけ）を表す。"],
+  ["損益計算書", "一定期間における企業の経営成績を表す報告書を（　）という。", "貸借対照表とのちがい：貸借対照表は期末の財政状態（資産・負債・純資産）を表す。"],
+  ["再振替仕訳", "前期末に計上した前払費用や未払費用などを、期首に元の費用・収益の勘定に戻す仕訳を（　）という。", "決算整理仕訳とのちがい：決算整理は期末に行い、再振替は翌期首に行う（決算整理の逆の仕訳）。"],
+  ["差額補充法", "貸倒引当金の見積額と、決算前の引当金の残高との差額だけを繰り入れる方法を（　）という。", "見積額の全額を繰り入れるのではない。足りない分だけを補う。"],
+  ["間接法", "減価償却費を固定資産の勘定から直接減らさず、減価償却累計額の勘定に積み上げて記帳する方法を（　）という。", "直接法とのちがい：直接法は固定資産の勘定を直接減らす。間接法では固定資産は取得原価のまま。"],
+  ["試算表", "総勘定元帳への転記が正しく行われたかを、借方と貸方の合計の一致によって確かめる表を（　）という。", "精算表とのちがい：精算表は、試算表から財務諸表までの決算の手続きを1枚にまとめた表。"],
 ];
 
 const THEORY_DISTRACTORS = [
   "補助簿",
-  "繰越利益剰余金",
+  "資本金",
+  "負債",
+  "直接法",
+  "精算表",
+  "決算整理仕訳",
   "移動平均法",
   "前払費用",
   "未収収益",
@@ -1714,7 +2095,7 @@ const THEORY_DISTRACTORS = [
 ];
 
 export function theoryProblem(rand: Rand): FillProblem {
-  const words = [...THEORY.map(([w]) => w), ...THEORY_DISTRACTORS].sort();
+  const words = [...new Set([...THEORY.map(([w]) => w), ...THEORY_DISTRACTORS])].sort();
   const b = blanks();
   const rows: FillCell[][] = shuffle(THEORY, rand)
     .slice(0, 5)
@@ -1768,8 +2149,8 @@ const WORKSHEET_HEAD = [
 const WORKSHEET_POINTS = 35;
 
 /**
- * 精算表を完成させる。本番と同じく、試算表欄より右はすべて空欄。
- * 配点は、決算整理で金額が変わる科目の欄と当期純利益にだけつける
+ * 精算表を完成させる。本番と同じく、試算表欄より右はすべて入力欄（金額のない欄は何も書かないのが正解）。
+ * 配点は、決算整理で金額が変わる科目の欄・前払などの科目名・当期純利益（名前と金額）にだけつける
  */
 export function worksheetProblem(rand: Rand): FillProblem {
   const { trial, items, adjustments, steps, focus } = closingCase(rand);
@@ -1779,11 +2160,28 @@ export function worksheetProblem(rand: Rand): FillProblem {
   const rows = [...ws.rows.filter(inTrial), ...ws.rows.filter((r) => !inTrial(r))];
   const b = blanks();
   const nonzero = (p: Pair) => (p.debit ? 1 : 0) + (p.credit ? 1 : 0);
-  // 配点のある欄は35まで。最終の欄と当期純利益（2つ）を優先し、残りを修正記入に回す
-  const finals = rows.filter((r) => focus.has(r.account)).reduce((a, r) => a + nonzero(r.income) + nonzero(r.balance), 0);
-  let adjRoom = WORKSHEET_POINTS - 2 - finals;
-  const pair = (p: Pair, scored: boolean, why: (side: Side) => string): FillCell[] =>
-    (["debit", "credit"] as const).map((side) => (p[side] ? b.cell(scored, p[side], undefined, why(side)) : ""));
+  // 決算整理で新しく出てくる科目のうち「前払」「未払」などは、科目名の頭を選ぶ欄（配点あり）
+  const nameBlanks = rows.filter((r) => !inTrial(r) && accrualHead(r.account)).length;
+  // 配点のある欄は35まで。科目名・当期純利益（名前と金額2つ）・最終の欄（上の科目から）を優先し、残りを修正記入に回す
+  let room = WORKSHEET_POINTS - 3 - nameBlanks;
+  const scoredFinal = new Set<AccountName>();
+  for (const r of rows) {
+    const n = nonzero(r.income) + nonzero(r.balance);
+    if (focus.has(r.account) && n <= room) {
+      scoredFinal.add(r.account);
+      room -= n;
+    }
+  }
+  /** 精算表は本番と同じく全部の欄が入力欄。金額のない欄は、何も書かないのが正解 */
+  const pair = (p: Pair, scored: boolean, why: (side: Side) => string, emptyWhy: string): FillCell[] =>
+    (["debit", "credit"] as const).map((side) => (p[side] ? b.cell(scored, p[side], undefined, why(side)) : b.empty(emptyWhy)));
+  const isPl = (a: AccountName) => ["revenue", "expense"].includes(categoryOf(a));
+  const emptyWhy = (account: AccountName, column: "adjust" | "income" | "balance") =>
+    column === "adjust"
+      ? `決算整理仕訳で、${account}はこの側に出てこない。何も書かない。`
+      : (column === "income") !== isPl(account)
+        ? `${isPl(account) ? "収益・費用は損益計算書欄" : "資産・負債・純資産は貸借対照表欄"}に書くので、この欄には何も書かない。`
+        : `整理後の${account}は反対側に書く（1つの欄の左右どちらか1か所だけ）。こちらには何も書かない。`;
   const given = (p: Pair): FillCell[] => [p.debit ? fmt(p.debit) : "", p.credit ? fmt(p.credit) : ""];
   const adjusted = adjustedWhy(trial, steps);
   /** 修正記入欄：決算整理仕訳でその科目がその側に出てくる金額の合計 */
@@ -1797,23 +2195,29 @@ export function worksheetProblem(rand: Rand): FillProblem {
   const finalWhy = (account: AccountName, income: boolean) => (side: Side) =>
     `${income ? "収益・費用なので損益計算書欄" : "資産・負債・純資産なので貸借対照表欄"}の${sideName(side)}に書く。${adjusted(account)}`;
   const body: FillCell[][] = rows.map((r) => {
-    const f = focus.has(r.account);
-    const blankAdj = f && nonzero(r.adjust) <= adjRoom;
-    if (blankAdj) adjRoom -= nonzero(r.adjust);
+    const f = scoredFinal.has(r.account);
+    const blankAdj = f && nonzero(r.adjust) <= room;
+    if (blankAdj) room -= nonzero(r.adjust);
     return [
-      r.account,
+      inTrial(r) ? r.account : nameCell(b, r.account),
       ...given(r.trial),
-      ...pair(r.adjust, blankAdj, adjustWhy(r.account)),
-      ...pair(r.income, f, finalWhy(r.account, true)),
-      ...pair(r.balance, f, finalWhy(r.account, false)),
+      ...pair(r.adjust, blankAdj, adjustWhy(r.account), emptyWhy(r.account, "adjust")),
+      ...pair(r.income, f, finalWhy(r.account, true), emptyWhy(r.account, "income")),
+      ...pair(r.balance, f, finalWhy(r.account, false), emptyWhy(r.account, "balance")),
     ];
   });
-  const plCredit = ws.totals.income.credit;
+  const net = ws.netIncome;
+  const plCredit = ws.totals.income.credit - ws.netIncomeRow.income.credit;
   const plDebit = ws.totals.income.debit - ws.netIncomeRow.income.debit;
-  const netWhy = (side: Side) =>
-    side === "debit"
-      ? `損益計算書欄の貸方（収益）合計${fmt(plCredit)}円 − 借方（費用）合計${fmt(plDebit)}円 = ${fmt(plCredit - plDebit)}円。利益なので、損益計算書欄の借方に書いて左右をそろえる。`
-      : `損益計算書欄と同じ当期純利益を、貸借対照表欄の貸方に書く（純資産が増える）。`;
+  const netIncomeWhy =
+    net >= 0
+      ? `損益計算書欄の貸方（収益）合計${fmt(plCredit)}円 − 借方（費用）合計${fmt(plDebit)}円 = ${fmt(net)}円。利益なので、損益計算書欄の借方に書いて左右をそろえる。`
+      : `損益計算書欄の借方（費用）合計${fmt(plDebit)}円 − 貸方（収益）合計${fmt(plCredit)}円 = ${fmt(-net)}円の損失。損失なので、損益計算書欄の貸方に書いて左右をそろえる。`;
+  const netBalanceWhy =
+    net >= 0
+      ? "損益計算書欄と同じ当期純利益を、貸借対照表欄の貸方に書く（純資産が増える）。"
+      : "損益計算書欄と同じ当期純損失を、貸借対照表欄の借方に書く（純資産が減る）。";
+  const netEmpty = `当期純${net >= 0 ? "利益" : "損失"}は、損益計算書欄と貸借対照表欄で反対の側に1つずつ書く。こちらには何も書かない。`;
   const t = ws.totals;
   return {
     title: "第3問 精算表",
@@ -1827,7 +2231,7 @@ export function worksheetProblem(rand: Rand): FillProblem {
         head: WORKSHEET_HEAD,
         rows: [
           ...body,
-          ["当期純利益", "", "", "", "", ...pair(ws.netIncomeRow.income, true, netWhy), ...pair(ws.netIncomeRow.balance, true, netWhy)],
+          [netLabel(b, net), "", "", "", "", ...pair(ws.netIncomeRow.income, true, () => netIncomeWhy, netEmpty), ...pair(ws.netIncomeRow.balance, true, () => netBalanceWhy, netEmpty)],
           ["合計", ...given(t.trial), ...[t.adjust, t.income, t.balance].flatMap((p) => [p.debit, p.credit].map((x) => (x ? b.total(x) : "")))],
         ],
       },
@@ -1917,7 +2321,8 @@ export function totalsTrialProblem(rand: Rand): FillProblem {
   const now = totalsOf(after);
   const balances = new Map(trialBalance(after).map((r) => [r.account, r]));
   const b = blanks();
-  const show = (x: number, scored: boolean, why: string): FillCell => (x ? b.cell(scored, x, undefined, why) : "");
+  /** 本番と同じく全部の欄が入力欄。金額のない欄は、何も書かないのが正解 */
+  const show = (x: number, scored: boolean, why: string, emptyWhy: string): FillCell => (x ? b.cell(scored, x, undefined, why) : b.empty(emptyWhy));
   const prev = totalsOf(before);
   const rows: FillCell[][] = inMasterOrder([...now.keys()]).map((a) => {
     const t = now.get(a)!;
@@ -1934,7 +2339,18 @@ export function totalsTrialProblem(rand: Rand): FillProblem {
       `借方合計${fmt(t.debit)}円と貸方合計${fmt(t.credit)}円の差額${fmt(Math.abs(t.debit - t.credit))}円を、大きいほう（${t.debit >= t.credit ? "借方" : "貸方"}）の残高欄に書く。`,
       both && "残高は合計の差額で、大きいほうの側の1か所にだけ書く。合計の数字を写さない。",
     );
-    return [show(bal?.debit ?? 0, !!m, balWhy), show(t.debit, !!m?.debit, totalWhy("debit")), a, show(t.credit, !!m?.credit, totalWhy("credit")), show(bal?.credit ?? 0, !!m, balWhy)];
+    const totalEmpty = (side: Side) => `${a}は${sideName(side)}に一度も出てこないので、${sideName(side)}合計は空欄。`;
+    const balEmpty =
+      t.debit === t.credit
+        ? "借方合計と貸方合計が同じなので、残高はない。どちらの残高欄にも何も書かない。"
+        : `残高は差額を大きいほう（${t.debit > t.credit ? "借方" : "貸方"}）の1か所にだけ書く。こちらには何も書かない。`;
+    return [
+      show(bal?.debit ?? 0, !!m, balWhy, balEmpty),
+      show(t.debit, !!m?.debit, totalWhy("debit"), totalEmpty("debit")),
+      a,
+      show(t.credit, !!m?.credit, totalWhy("credit"), totalEmpty("credit")),
+      show(bal?.credit ?? 0, !!m, balWhy, balEmpty),
+    ];
   });
   const total = [...now.values()].reduce((a, r) => a + r.debit, 0);
   const balanceTotal = trialBalanceTotals([...balances.values()]).debit;

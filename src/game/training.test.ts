@@ -42,7 +42,7 @@ import type { FillCell, FillProblem, FillTable, GameState } from "./types";
 function amountsOf(p: FillProblem, table: FillTable, col: number): number[] {
   return table.rows.map((r) => {
     const c: FillCell = r[col];
-    if (typeof c === "string") return parseAmount(c.replace("△", ""));
+    if (typeof c === "string") return parseAmount(c);
     const a = p.blanks[c.blank].answer;
     return typeof a === "number" ? a : 0;
   });
@@ -80,7 +80,8 @@ describe("模擬試験の問題", () => {
     }
   });
 
-  it("財務諸表：試算表と貸借対照表の左右が一致し、税金は税引前利益の30％、配点は35点", () => {
+  it("財務諸表：試算表と貸借対照表の左右が一致し、税金は税引前利益の30％（損失の年は税金なし）、配点は35点", () => {
+    let losses = 0;
     for (let seed = 1; seed <= 200; seed++) {
       const p = closingProblem(seededRand(seed));
       expect(points(p)).toBe(35);
@@ -93,19 +94,29 @@ describe("模擬試験の問題", () => {
       // 資産の側は、控除科目（△）を引く
       checkColumn(p, bs, 1, (r) => (typeof r[1] !== "string" ? (r[1].prefix ? -1 : 1) : r[1].startsWith("△") ? -1 : 1));
       checkColumn(p, bs, 3);
-      // 税金と当期純利益
+      // 税金と当期純利益（当期純利益は費用の側、当期純損失は収益の側。科目名は選ぶ欄）
       const plCells = pl.rows.slice(0, -1);
-      const find = (name: string) => {
-        const i = plCells.findIndex((r) => r[0] === name);
-        return i < 0 ? 0 : amountsOf(p, pl, 1)[i];
+      const name = (c: FillCell) => (typeof c === "string" ? c : String(p.blanks[c.blank].answer));
+      const find = (label: string, col: number) => {
+        const i = plCells.findIndex((r) => name(r[col]) === label);
+        return i < 0 ? 0 : amountsOf(p, pl, col + 1)[i];
       };
-      const tax = find("法人税、住民税及び事業税");
-      const net = find("当期純利益");
-      expect(tax).toBe(((tax + net) * 30) / 100);
-      expect(net).toBeGreaterThan(0);
-      for (const b of p.blanks) expect(Number.isInteger(b.answer) && (b.answer as number) > 0, JSON.stringify(b)).toBe(true);
+      const tax = find("法人税、住民税及び事業税", 0);
+      const net = find("当期純利益", 0);
+      const loss = find("当期純損失", 2);
+      if (loss > 0) {
+        losses++;
+        expect(tax + net).toBe(0);
+      } else {
+        expect(tax).toBe(((tax + net) * 30) / 100);
+        expect(net).toBeGreaterThan(0);
+      }
+      for (const b of p.blanks.filter((x) => x.kind === "amount")) expect(Number.isInteger(b.answer) && (b.answer as number) > 0, JSON.stringify(b)).toBe(true);
       expect(p.blanks.length).toBeGreaterThanOrEqual(10);
     }
+    // 4回に1回ほどは損失の年
+    expect(losses).toBeGreaterThan(20);
+    expect(losses).toBeLessThan(90);
   });
 
   it("空欄の採点：金額はカンマがあってもよく、補助簿は過不足なく選んだときだけ正解", () => {
