@@ -6,8 +6,8 @@ import type { Ledger } from "./types";
 const sample = (): Ledger => ({
   books: [{ id: "pred", title: "予想問題集", publisher: "某社", edition: "2027年度版", kind: "予想問題集" }],
   topics: [
-    { id: "lease", part: "商業簿記", area: "リース", name: "リース取引" },
-    { id: "sec", part: "商業簿記", area: "有価証券", name: "売買目的有価証券" },
+    { id: "lease", part: "商業簿記", area: "リース", item: "15", name: "リース取引", source: "pred" },
+    { id: "sec", part: "商業簿記", area: "有価証券", item: "2", name: "売買目的有価証券", source: "pred" },
   ],
   formats: [{ id: "ledger", name: "勘定記入", questions: [2], sheet: "勘定の T 字" }],
   sources: [
@@ -31,7 +31,7 @@ describe("台帳の点検", () => {
 
   it("重複とない参照を見つける", () => {
     const l = sample();
-    l.topics.push({ id: "sec", part: "商業簿記", area: "有価証券", name: "重複" });
+    l.topics.push({ id: "sec", part: "商業簿記", area: "有価証券", item: "2", name: "重複", source: "pred" });
     l.sources.push({ id: "x:1", book: "nobook", place: "?", format: "noformat", topics: ["notopic"], traps: [] });
     expect(ledgerErrors(l)).toEqual([
       "論点の id が重複：sec",

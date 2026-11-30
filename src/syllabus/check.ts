@@ -21,6 +21,7 @@ export function ledgerErrors(l: Ledger): string[] {
     for (const t of ts) if (!topics.has(t)) errors.push(`${owner}：論点 ${t} が台帳にない`);
     for (const f of fs) if (!formats.has(f)) errors.push(`${owner}：形式 ${f} が台帳にない`);
   };
+  for (const t of l.topics) if (!books.has(t.source)) errors.push(`論点 ${t.id}：区分表 ${t.source} が台帳にない`);
   for (const s of l.sources) {
     if (!books.has(s.book)) errors.push(`出典 ${s.id}：教材 ${s.book} が台帳にない`);
     if (s.topics.length === 0) errors.push(`出典 ${s.id}：論点がない`);

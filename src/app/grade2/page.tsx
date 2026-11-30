@@ -9,9 +9,14 @@ export const metadata: Metadata = { title: "ボキクエ 2級編（準備中）"
 /** 2級編の入口。いまは試験の形と、出題範囲の台帳がどこまでそろったかを見せる */
 export default function Grade2Page() {
   const gaps = ledgerGaps(l);
+  const texts = l.books.filter((b) => b.kind !== "区分表");
+  const parts = [...new Set(l.topics.map((t) => t.part))].map((part) => {
+    const topics = l.topics.filter((t) => t.part === part);
+    return { part, areas: [...new Set(topics.map((t) => t.area))].map((area) => ({ area, topics: topics.filter((t) => t.area === area) })) };
+  });
   const counts = [
-    ["分析した教材", l.books.length, "冊"],
-    ["論点", l.topics.length, "個"],
+    ["区分表の論点", l.topics.length, "個"],
+    ["分析した教材", texts.length, "冊"],
     ["答案用紙の型", l.formats.length, "種"],
     ["分析した問題", l.sources.length, "問"],
   ] as const;
@@ -43,36 +48,56 @@ export default function Grade2Page() {
           </tbody>
         </table>
         <p className="mt-2 text-xs text-dim">
-          {EXAM.minutes}分・{EXAM.pass}点で合格。{EXAM.syllabus}による。2027年4月から区分表が変わるので、受ける年度の教材で確かめる
+          {EXAM.minutes}分・{EXAM.pass}点で合格。{EXAM.syllabus}による
         </p>
       </Win>
 
       <Win title="出題範囲の台帳">
-        {l.books.length === 0 ? (
-          <p className="text-sm">教材の分析はまだです。教材が届いたら、目次と答案用紙から論点と答案用紙の型を起こします。</p>
-        ) : (
-          <>
-            <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
-              {counts.map(([label, n, unit]) => (
-                <div key={label} className="rounded bg-white/5 px-3 py-2">
-                  <dt className="text-xs text-dim">{label}</dt>
-                  <dd className="text-lg">
-                    {n}
-                    <span className="text-xs">{unit}</span>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <ul className="mt-3 text-sm">
-              {missing.map(([label, n]) => (
-                <li key={label} className="flex justify-between border-b border-white/10 py-1">
-                  <span>{label}</span>
-                  <span className={n > 0 ? "text-gold" : "text-dim"}>{n}</span>
-                </li>
-              ))}
-            </ul>
-          </>
+        <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
+          {counts.map(([label, n, unit]) => (
+            <div key={label} className="rounded bg-white/5 px-3 py-2">
+              <dt className="text-xs text-dim">{label}</dt>
+              <dd className="text-lg">
+                {n}
+                <span className="text-xs">{unit}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <ul className="mt-3 text-sm">
+          {missing.map(([label, n]) => (
+            <li key={label} className="flex justify-between border-b border-white/10 py-1">
+              <span>{label}</span>
+              <span className={n > 0 ? "text-gold" : "text-dim"}>{n}</span>
+            </li>
+          ))}
+        </ul>
+        {texts.length === 0 && (
+          <p className="mt-3 text-xs text-dim">論点は日商の出題区分表から起こした。教材が届いたら、テキストの章・答案用紙の型・問題の分析を足す。</p>
         )}
+      </Win>
+
+      <Win title="出題範囲（区分表の2級の欄）">
+        <p className="mb-2 text-xs text-dim">※は上の級の項目を簡易な内容で出すもの。3級の範囲も2級で出る</p>
+        {parts.map(({ part, areas }) => (
+          <details key={part} className="border-b border-white/10 py-1">
+            <summary className="cursor-pointer text-gold">{part}</summary>
+            {areas.map(({ area, topics }) => (
+              <div key={area} className="mt-2">
+                <h3 className="text-sm">{area}</h3>
+                <ul className="ml-3 text-xs leading-relaxed text-dim">
+                  {topics.map((t) => (
+                    <li key={t.id}>
+                      {t.item && <span className="mr-1 tabular-nums">{t.item}</span>}
+                      {t.name}
+                      {t.simple && "※"}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </details>
+        ))}
       </Win>
 
       <Link href="/" className="text-center text-sm text-dim underline hover:text-white">

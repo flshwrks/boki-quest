@@ -11,17 +11,24 @@ export interface Book {
   publisher: string;
   /** 例："2027年度版"。区分表の改定（2027-04）をまたぐので必ず書く */
   edition: string;
-  kind: "テキスト" | "問題集" | "予想問題集" | "模試";
+  kind: "区分表" | "テキスト" | "問題集" | "予想問題集" | "模試";
 }
 
 /** 論点（区分表の項目と、テキストの章の対応） */
 export interface Topic {
   id: string;
   part: Part;
-  /** 区分表の大きな項目（例：「有価証券」） */
+  /** 区分表の大項目（例：「第二 諸取引の処理」） */
   area: string;
+  /** 区分表の番号（例：「2イ」） */
+  item: string;
+  /** 区分表の項目名（そのまま写す） */
   name: string;
-  /** テキストの章（例："text-commerce:12"）。講義の並びをテキストに合わせるのに使う */
+  /** 写した区分表（Book の id） */
+  source: string;
+  /** 区分表の※：上の級の項目だが、この級でも簡易な内容で出る */
+  simple?: boolean;
+  /** テキストの章（例：text-commerce:12）。講義の並びをテキストに合わせるのに使う */
   chapter?: string;
 }
 
