@@ -110,14 +110,8 @@ function storageRemove(key: string) {
   }
 }
 
-// キー名は最初の版のまま（変えると既存のセーブが読めなくなる）
-const KEY = "boki-quest-save-v1";
-const SAVED_AT_KEY = "boki-quest-saved-at";
-const PASSCODE_KEY = "boki-quest-passcode";
-const CLOUD_BASE_KEY = "boki-quest-cloud-base";
-
-export interface LocalSave {
-  state: GameState;
+export interface LocalSave<T = GameState> {
+  state: T;
   savedAt: number;
 }
 
@@ -129,26 +123,6 @@ export function parseSave(raw: string | null): GameState | null {
   }
 }
 
-export function loadGame(): LocalSave | null {
-  const state = parseSave(storageGet(KEY));
-  return state ? { state, savedAt: Number(storageGet(SAVED_AT_KEY)) || 0 } : null;
-}
-
-/** 端末に保存し、保存した時刻を返す（クラウドと新しさを比べるのに使う） */
-export function saveGame(state: GameState): number {
-  const savedAt = Date.now();
-  storageSet(KEY, JSON.stringify(state));
-  storageSet(SAVED_AT_KEY, String(savedAt));
-  return savedAt;
-}
-
-export function clearGame() {
-  storageRemove(KEY);
-  storageRemove(SAVED_AT_KEY);
-}
-
-// ───────── クラウド保存（合言葉を知っている本人だけが使える） ─────────
-
 /**
  * この端末のセーブが、クラウドのどの版から進めたものか（rev）と、そのときの進み具合（progress）。
  * 保存した時刻は操作のたびに新しくなるので、どちらが進んでいるかの比較には使わない
@@ -158,44 +132,109 @@ export interface CloudBase {
   progress: string;
 }
 
-/** 進み具合の目印：日付・記帳の数・正誤の記録の数がすべて同じなら、同じところまで進んでいる */
-export const progressOf = (s: GameState) => `${s.day}:${s.journal.length}:${s.practice.length}`;
-
 /** クラウドとそろえた記録がない */
 export const EMPTY_BASE: CloudBase = { rev: 0, progress: "" };
 
-export function getCloudBase(): CloudBase {
-  try {
-    const base = JSON.parse(storageGet(CLOUD_BASE_KEY) ?? "null") as CloudBase | null;
-    return base && typeof base.rev === "number" ? base : EMPTY_BASE;
-  } catch {
-    return EMPTY_BASE;
-  }
-}
+export type CloudSyncStatus = "ok" | "conflict" | "unauthorized" | "offline";
 
-/** クラウドとそろえたことを記録する。state を省くと「この端末のセーブで続ける」（次の保存でクラウドを上書きする） */
-export function setCloudBase(rev: number, state?: GameState) {
-  storageSet(CLOUD_BASE_KEY, JSON.stringify({ rev, progress: state ? progressOf(state) : "" }));
-}
+/** クラウドのセーブの枠。省くと3級の枠（/api/save） */
+export type CloudSlot = "grade2";
 
 /**
- * 端末とクラウドのセーブのどちらで続けるか。
- * local：クラウドがこの端末の元の版のまま（または空）／remote：この端末はそろえたあと進めていない／ask：両方で進めて分かれた
+ * 級ごとのセーブ。端末のキーとクラウドの枠を級ごとに分け、同期のしかた（docs/cloud-sync.md）は共通にする
+ * - keys：端末のキー（セーブ本体・保存した時刻・クラウドとそろえた記録）
+ * - parse：読み込んだセーブを今の形式に直す（形式が違えば null）
+ * - progress：進み具合の目印（同じなら同じところまで進んでいる）
  */
-export function reconcile(local: GameState | null, remote: GameState | null, rev: number, base: CloudBase): "local" | "remote" | "ask" {
-  if (!remote) return "local";
-  if (!local) return "remote";
-  if (rev === base.rev) return "local";
-  const here = progressOf(local);
-  if (here === base.progress || here === progressOf(remote)) return "remote";
-  return "ask";
+export function saveSlot<T>(o: {
+  keys: { save: string; savedAt: string; cloudBase: string };
+  slot?: CloudSlot;
+  parse: (raw: string | null) => T | null;
+  progress: (s: T) => string;
+}) {
+  return {
+    load(): LocalSave<T> | null {
+      const state = o.parse(storageGet(o.keys.save));
+      return state ? { state, savedAt: Number(storageGet(o.keys.savedAt)) || 0 } : null;
+    },
+    /** 端末に保存し、保存した時刻を返す（クラウドと新しさを比べるのに使う） */
+    save(state: T): number {
+      const savedAt = Date.now();
+      storageSet(o.keys.save, JSON.stringify(state));
+      storageSet(o.keys.savedAt, String(savedAt));
+      return savedAt;
+    },
+    clear() {
+      storageRemove(o.keys.save);
+      storageRemove(o.keys.savedAt);
+    },
+    getBase(): CloudBase {
+      try {
+        const base = JSON.parse(storageGet(o.keys.cloudBase) ?? "null") as CloudBase | null;
+        return base && typeof base.rev === "number" ? base : EMPTY_BASE;
+      } catch {
+        return EMPTY_BASE;
+      }
+    },
+    /** クラウドとそろえたことを記録する。state を省くと「この端末のセーブで続ける」（次の保存でクラウドを上書きする） */
+    setBase(rev: number, state?: T) {
+      storageSet(o.keys.cloudBase, JSON.stringify({ rev, progress: state ? o.progress(state) : "" }));
+    },
+    /**
+     * 端末とクラウドのセーブのどちらで続けるか。
+     * local：クラウドがこの端末の元の版のまま（または空）／remote：この端末はそろえたあと進めていない／ask：両方で進めて分かれた
+     */
+    reconcile(local: T | null, remote: T | null, rev: number, base: CloudBase): "local" | "remote" | "ask" {
+      if (!remote) return "local";
+      if (!local) return "remote";
+      if (rev === base.rev) return "local";
+      const here = o.progress(local);
+      if (here === base.progress || here === o.progress(remote)) return "remote";
+      return "ask";
+    },
+    /** クラウドのセーブを読む。savedAt はクラウドの版で、次に保存するときの base になる */
+    async fetchCloud(passcode: string): Promise<{ status: "ok"; save: LocalSave<T> | null; savedAt: number } | { status: Exclude<CloudSyncStatus, "ok"> }> {
+      const res = await cloudRequest(passcode, o.slot);
+      if (typeof res === "string") return { status: res };
+      if (!res.ok) return { status: "offline" };
+      const body = (await res.json()) as { savedAt: number; data: string | null };
+      const state = body.data ? o.parse(await unpack(body.data)) : null;
+      return { status: "ok", save: state ? { state, savedAt: body.savedAt } : null, savedAt: body.savedAt };
+    },
+    /** クラウドへ保存する。base より新しいセーブが別の端末から保存されていたら conflict */
+    async pushCloud(passcode: string, state: T, base: number): Promise<{ status: CloudSyncStatus; savedAt?: number }> {
+      const res = await cloudRequest(passcode, o.slot, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ base, data: await pack(state) }),
+      });
+      if (typeof res === "string") return { status: res };
+      if (res.status === 409) return { status: "conflict" };
+      if (!res.ok) return { status: "offline" };
+      const { savedAt } = (await res.json()) as { savedAt: number };
+      return { status: "ok", savedAt };
+    },
+  };
 }
 
+/** 進み具合の目印：日付・記帳の数・正誤の記録の数がすべて同じなら、同じところまで進んでいる */
+export const progressOf = (s: GameState) => `${s.day}:${s.journal.length}:${s.practice.length}`;
+
+// 3級のセーブ。キー名は最初の版のまま（変えると既存のセーブが読めなくなる）
+const grade3 = saveSlot({
+  keys: { save: "boki-quest-save-v1", savedAt: "boki-quest-saved-at", cloudBase: "boki-quest-cloud-base" },
+  parse: parseSave,
+  progress: progressOf,
+});
+export const { load: loadGame, save: saveGame, clear: clearGame, getBase: getCloudBase, setBase: setCloudBase, reconcile, fetchCloud, pushCloud } = grade3;
+
+/** 合言葉は級をまたいで1つ */
+const PASSCODE_KEY = "boki-quest-passcode";
 export const getPasscode = () => storageGet(PASSCODE_KEY) ?? "";
 export const setPasscode = (passcode: string) => storageSet(PASSCODE_KEY, passcode);
 
 /** セーブを gzip で圧縮して文字列にする（日本語の多い仕訳帳が数分の1になる） */
-async function pack(state: GameState): Promise<string> {
+async function pack(state: unknown): Promise<string> {
   const stream = new Blob([JSON.stringify(state)]).stream().pipeThrough(new CompressionStream("gzip"));
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   let binary = "";
@@ -203,43 +242,17 @@ async function pack(state: GameState): Promise<string> {
   return btoa(binary);
 }
 
-async function unpack(data: string): Promise<GameState | null> {
+async function unpack(data: string): Promise<string> {
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return parseSave(await new Response(stream).text());
+  return new Response(stream).text();
 }
 
-export type CloudSyncStatus = "ok" | "conflict" | "unauthorized" | "offline";
-
-async function cloudRequest(passcode: string, init?: RequestInit): Promise<Response | "unauthorized" | "offline"> {
+async function cloudRequest(passcode: string, slot: CloudSlot | undefined, init?: RequestInit): Promise<Response | "unauthorized" | "offline"> {
   try {
-    const res = await fetch("/api/save", { cache: "no-store", ...init, headers: { ...init?.headers, "x-passcode": passcode } });
+    const res = await fetch(slot ? `/api/save?slot=${slot}` : "/api/save", { cache: "no-store", ...init, headers: { ...init?.headers, "x-passcode": passcode } });
     return res.status === 401 ? "unauthorized" : res;
   } catch {
     return "offline";
   }
-}
-
-/** クラウドのセーブを読む。savedAt はクラウドの版で、次に保存するときの base になる */
-export async function fetchCloud(passcode: string): Promise<{ status: "ok"; save: LocalSave | null; savedAt: number } | { status: Exclude<CloudSyncStatus, "ok"> }> {
-  const res = await cloudRequest(passcode);
-  if (typeof res === "string") return { status: res };
-  if (!res.ok) return { status: "offline" };
-  const body = (await res.json()) as { savedAt: number; data: string | null };
-  const state = body.data ? await unpack(body.data) : null;
-  return { status: "ok", save: state ? { state, savedAt: body.savedAt } : null, savedAt: body.savedAt };
-}
-
-/** クラウドへ保存する。base より新しいセーブが別の端末から保存されていたら conflict */
-export async function pushCloud(passcode: string, state: GameState, base: number): Promise<{ status: CloudSyncStatus; savedAt?: number }> {
-  const res = await cloudRequest(passcode, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ base, data: await pack(state) }),
-  });
-  if (typeof res === "string") return { status: res };
-  if (res.status === 409) return { status: "conflict" };
-  if (!res.ok) return { status: "offline" };
-  const { savedAt } = (await res.json()) as { savedAt: number };
-  return { status: "ok", savedAt };
 }

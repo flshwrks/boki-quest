@@ -2,8 +2,6 @@
 // 思い出せた（ノーヒントで正解した）ら次の復習までの間隔をのばし、忘れていたら1日に戻す。
 // 同じ間隔のうちに何度も正解しても（詰め込み）、間隔はのびない
 
-import type { LessonId, PracticeRecord } from "./types";
-
 export interface Memory {
   /** 最後に練習した日 */
   last: number;
@@ -23,9 +21,9 @@ const MAX_EASE = 2.8;
 /** 間隔の6割以上あけて思い出せたら「間をおいて思い出せた」とみなす */
 const SPACED = 0.6;
 
-/** 論点ごとの記憶（記録のない論点は入らない＝すぐ復習する） */
-export function memoryOf(practice: PracticeRecord[]): Map<LessonId, Memory> {
-  const map = new Map<LessonId, Memory>();
+/** 論点ごとの記憶（記録のない論点は入らない＝すぐ復習する）。3級の論点 id でも2級の論点 id でも使える */
+export function memoryOf<K extends string>(practice: readonly { day: number; lesson: K; ok: boolean }[]): Map<K, Memory> {
+  const map = new Map<K, Memory>();
   for (const r of practice) {
     const m = map.get(r.lesson);
     if (!m) {

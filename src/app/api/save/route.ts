@@ -1,11 +1,24 @@
-// クラウド保存。合言葉を知っている本人だけが、1つのセーブを読み書きできる。
+// クラウド保存。合言葉を知っている本人だけが、級ごとに1つのセーブを読み書きできる。
 // セーブ本体は端末側で圧縮した文字列のまま預かり、版（保存時刻）は別のキーで持つ。
 
 import { timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 
-const KEY = "boki-quest:save";
-const KEY_AT = "boki-quest:save:at";
+/**
+ * セーブの枠ごとの Redis のキー。?slot= を省くと3級の枠（キー名は最初の版のまま。変えると既存のセーブが読めなくなる）。
+ * 2級は ?slot=grade2 で、3級のセーブには触れない
+ */
+const SLOTS: Record<string, string> = {
+  "": "boki-quest:save",
+  grade2: "boki-quest:grade2:save",
+};
+function slotOf(req: Request) {
+  const name = new URL(req.url).searchParams.get("slot") ?? "";
+  if (!Object.hasOwn(SLOTS, name)) return undefined;
+  // 版（保存時刻）はセーブ本体のキーに :at を付けたキーに置く
+  return { key: SLOTS[name], at: `${SLOTS[name]}:at` };
+}
+const noSlot = () => Response.json({ error: "セーブの枠がありません" }, { status: 400 });
 /** Upstash の1リクエストの上限（1MB）に余裕を持たせた、セーブ本体の上限 */
 const MAX_BYTES = 900_000;
 
@@ -29,7 +42,9 @@ const unauthorized = () => Response.json({ error: "合言葉が違います" }, 
 
 export async function GET(req: Request) {
   if (!authorized(req)) return unauthorized();
-  const [data, savedAt] = await getRedis().mget<[string | null, number | null]>(KEY, KEY_AT);
+  const slot = slotOf(req);
+  if (!slot) return noSlot();
+  const [data, savedAt] = await getRedis().mget<[string | null, number | null]>(slot.key, slot.at);
   return Response.json({ savedAt: savedAt ?? 0, data });
 }
 
@@ -39,14 +54,16 @@ export async function GET(req: Request) {
  */
 export async function PUT(req: Request) {
   if (!authorized(req)) return unauthorized();
+  const slot = slotOf(req);
+  if (!slot) return noSlot();
   const body = (await req.json()) as { base?: unknown; data?: unknown };
   if (typeof body.base !== "number" || typeof body.data !== "string" || body.data.length > MAX_BYTES) {
     return Response.json({ error: "セーブの形式が正しくありません" }, { status: 400 });
   }
-  const current = (await getRedis().get<number>(KEY_AT)) ?? 0;
+  const current = (await getRedis().get<number>(slot.at)) ?? 0;
   if (current > body.base) return Response.json({ savedAt: current }, { status: 409 });
   // 版はサーバーの時刻で付ける（端末ごとの時計のずれに左右されない）
   const savedAt = Math.max(Date.now(), current + 1);
-  await getRedis().mset({ [KEY]: body.data, [KEY_AT]: savedAt });
+  await getRedis().mset({ [slot.key]: body.data, [slot.at]: savedAt });
   return Response.json({ savedAt });
 }
