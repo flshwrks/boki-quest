@@ -23,14 +23,7 @@ export const CATEGORY_BG: Record<Category, string> = {
 
 export { fmt };
 
-export function Win({ children, className = "", title }: { children: React.ReactNode; className?: string; title?: string }) {
-  return (
-    <section className={`win p-4 ${className}`}>
-      {title && <h2 className="mb-2 text-gold">{title}</h2>}
-      {children}
-    </section>
-  );
-}
+export { Win } from "./Win";
 
 export function Btn({
   children,

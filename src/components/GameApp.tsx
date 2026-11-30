@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { balanceIn, netBalances } from "@/engine/ledger";
 import type { AccountName } from "@/engine/accounts";
 import { sumAmounts } from "@/engine/journal";
@@ -354,6 +355,9 @@ function Title({
         <CloudPanel status={cloud} onConnect={onConnect} />
         <SpriteStylePicker className="mt-3 border-t border-white/20 pt-3" />
       </Win>
+      <Link href="/grade2" className="text-sm text-dim underline hover:text-white">
+        2級編（準備中）
+      </Link>
       {/* 更新が届いているかを見分ける版の番号（コミット番号とビルド日時） */}
       <p className="text-xs text-dim tabular-nums">
         Ver. {process.env.APP_VERSION}（{process.env.APP_BUILT_AT} ビルド）

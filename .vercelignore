@@ -4,3 +4,7 @@ improvement_list
 *.test.ts
 node_modules
 .next
+
+# 市販教材のスキャン・模試のPDF
+/sources
+/*.pdf

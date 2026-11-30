@@ -11,3 +11,7 @@ next-env.d.ts
 # スクリーンショット
 /*.png
 /*.jpg
+
+# 市販教材のスキャン（私的利用。git にも Vercel にも上げない）
+/sources/
+/*.pdf
